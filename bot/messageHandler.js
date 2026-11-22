@@ -817,7 +817,7 @@ function formatarDetalhesFichaEvento(formRow) {
   if (typeof formRow.payload === "string") {
     try {
       payload = JSON.parse(formRow.payload);
-    } catch { }
+    } catch {}
   } else if (typeof formRow.payload === "object" && formRow.payload !== null) {
     payload = formRow.payload;
   }
@@ -1250,8 +1250,8 @@ function createMessageHandler({
   const tempoEsperaConfigurado = typeof tempoEsperaSaudacaoMs !== "undefined"
     ? tempoEsperaSaudacaoMs
     : (typeof process.env.TEMPO_ESPERA_SAUDACAO_MS !== "undefined"
-      ? parseInt(process.env.TEMPO_ESPERA_SAUDACAO_MS, 10)
-      : (process.env.NODE_ENV === "test" ? 0 : 10000));
+        ? parseInt(process.env.TEMPO_ESPERA_SAUDACAO_MS, 10)
+        : (process.env.NODE_ENV === "test" ? 0 : 10000));
   const tempoEsperaRetornoConfigurado = typeof tempoEsperaRetornoMs !== "undefined"
     ? tempoEsperaRetornoMs
     : 0;
@@ -2740,7 +2740,7 @@ function createMessageHandler({
                         if (!dados.fimOriginal) dados.fimOriginal = evMatch.end?.dateTime || evMatch.end?.date;
                         if (dados.isDiaInteiroOriginal === undefined) dados.isDiaInteiroOriginal = !evMatch.start?.dateTime;
                       }
-                    } catch (_) { }
+                    } catch (_) {}
                   }
 
                   const resourcePatch = dados.campo ? montarResourcePatchAlteracao(dados) : null;
@@ -3320,7 +3320,7 @@ function createMessageHandler({
           if (quoted && quoted.body) {
             textoCitado = `\n📌 *Em resposta a:* "${quoted.body.slice(0, 100).replace(/[\r\n]+/g, ' ')}..."`;
           }
-        } catch (_) { }
+        } catch (_) {}
 
         console.log(`[Mensagem Quoted] De: ${identificarUsuario(contato, numero, isLider, usuario)} | Resposta a mensagem da equipe: "${msg.body}"`);
 
