@@ -773,24 +773,27 @@ async function processarLembretesEventos({
     const itensADefinir = extrairItensADefinirFormulario(form?.payload);
     const destinatarios = [];
 
-    if (form && form.solicitanteId) {
-      const user = obterUsuarioPorTelefone(form.solicitanteId);
-      const nomeLider = user?.nome || form.payload?.nomeSolicitante || "";
+    const telResponsavelForm = form?.payload?.responsavel_telefone || form?.payload?.telefone_lider || form?.solicitanteId;
+    const nomeResponsavelForm = form?.payload?.responsavel_nome || form?.payload?.nome_lider || form?.payload?.nomeSolicitante || "";
+
+    if (form && telResponsavelForm) {
+      const user = obterUsuarioPorTelefone(telResponsavelForm);
+      const nomeLider = user?.nome || nomeResponsavelForm || "";
       destinatarios.push({
-        telefone: form.solicitanteId,
+        telefone: telResponsavelForm,
         nome: nomeLider,
         docUrl: form.docUrl || "",
         departamento: form.departamento || "",
       });
     }
 
-    // Se não encontrou pelo formulário, tenta extrair solicitante da descrição do evento (ex: "Solicitante: Pr Maurício\nTelefone: 5511...")
+    // Se não encontrou pelo formulário, tenta extrair da descrição do evento (ex: "Responsável: Fulano\nTelefone Responsável: 5511...")
     if (destinatarios.length === 0 && ev.description) {
       let solicitanteDesc = "";
       let telSolicitanteDesc = "";
-      const matchSol = ev.description.match(/Solicitante\s*:\s*([^\n\r]+)/i);
+      const matchSol = ev.description.match(/(?:Respons[áa]vel|Solicitante)\s*:\s*([^\n\r]+)/i);
       if (matchSol) solicitanteDesc = matchSol[1].trim();
-      const matchTel = ev.description.match(/(?:Telefone\s*(?:Solicitante)?|Tel(?:efone)?)\s*:\s*([^\n\r]+)/i);
+      const matchTel = ev.description.match(/(?:Telefone\s*(?:Respons[áa]vel|Solicitante)?|Tel(?:efone)?)\s*:\s*([^\n\r]+)/i);
       if (matchTel) telSolicitanteDesc = matchTel[1].trim().replace(/\D/g, "");
 
       if (telSolicitanteDesc) {
@@ -1819,13 +1822,13 @@ async function processarLembretesItensADefinir({
       continue;
     }
 
-    let telDest = form.solicitanteId;
-    let nomeDest = payload.nomeSolicitante || payload.nome_lider || "";
+    let telDest = payload.responsavel_telefone || payload.telefone_lider || form.solicitanteId;
+    let nomeDest = payload.responsavel_nome || payload.nome_lider || payload.nomeSolicitante || "";
 
     if (!telDest && ev.description) {
-      const matchTel = ev.description.match(/(?:Telefone\s*(?:Solicitante)?|Tel(?:efone)?)\s*:\s*([^\n\r]+)/i);
+      const matchTel = ev.description.match(/(?:Telefone\s*(?:Respons[áa]vel|Solicitante)?|Tel(?:efone)?)\s*:\s*([^\n\r]+)/i);
       if (matchTel) telDest = matchTel[1].trim().replace(/\D/g, "");
-      const matchSol = ev.description.match(/Solicitante\s*:\s*([^\n\r]+)/i);
+      const matchSol = ev.description.match(/(?:Respons[áa]vel|Solicitante)\s*:\s*([^\n\r]+)/i);
       if (matchSol) nomeDest = matchSol[1].trim();
     }
 

@@ -3,12 +3,16 @@ const moment = require("moment-timezone");
 // Monta o "resource" para a API do Google Calendar a partir dos dados da
 // solicitação pendente. `ano` é calculado pelo chamador no momento da aprovação.
 function montarResourceEvento(dados, ano) {
-  const { evento, rede, local, dia, mes, horarioInicio, horarioFim, isDiaInteiro, solicitanteNome, solicitanteId, tipoDuracao, dataInicio, dataFim, horaInicio, horaFim, descricao } = dados;
+  const { evento, rede, local, dia, mes, horarioInicio, horarioFim, isDiaInteiro, solicitanteNome, solicitanteId, responsavelNome, responsavelTelefone, cadastradoPor, tipoDuracao, dataInicio, dataFim, horaInicio, horaFim, descricao } = dados;
+
+  const respNome = responsavelNome || solicitanteNome;
+  const respTel = responsavelTelefone || solicitanteId;
 
   let desc = descricao || `Agendado via Bot - Solicitado pela Rede: ${rede}`;
   if (!descricao) {
-    if (solicitanteNome) desc += `\n👤 Solicitante: ${solicitanteNome}`;
-    if (solicitanteId) desc += `\n📞 Telefone: ${solicitanteId}`;
+    if (respNome) desc += `\n👤 Responsável: ${respNome}`;
+    if (respTel) desc += `\n📞 Telefone: ${respTel}`;
+    if (cadastradoPor) desc += `\n📝 Cadastrado por: ${cadastradoPor} (Secretaria)`;
   }
 
   const resource = {

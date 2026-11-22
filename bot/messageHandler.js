@@ -87,7 +87,28 @@ const {
   iniciarFluxoConsultaInscricoes,
   processarFluxoConsultaInscricoes,
 } = require("./consultaInscricoes");
+const { listLideres } = require("../web/lideres");
 const financeiro = require("../web/financeiro");
+
+function isUsuarioSecretaria(usuario, numero) {
+  const numLimpo = String(numero || "").replace(/\D/g, "");
+  if (numLimpo === "5511942685501" || numLimpo === "5511970498716") return true;
+  if (!usuario) return false;
+  const cargos = (usuario.cargos || []).map((c) => String(c).toLowerCase().trim());
+  if (cargos.includes("secretaria") || cargos.includes("admin") || cargos.includes("administrador")) return true;
+  const nome = String(usuario.nome || "").toLowerCase();
+  if (nome.includes("gabriela diniz") || nome.includes("isabelly lacerda") || nome === "gabriela" || nome === "isabelly") return true;
+  return false;
+}
+
+function obterListaLideresParaSelecao() {
+  try {
+    const lds = listLideres ? listLideres() : [];
+    return lds.filter((l) => l && l.nome && l.telefone).sort((a, b) => a.nome.localeCompare(b.nome));
+  } catch (_) {
+    return [];
+  }
+}
 
 // Cada "átomo" é uma saudação isolada reconhecida. A mensagem inteira precisa ser só
 // uma sequência desses átomos (separados por vírgula/ponto/"e"/espaço) pra contar como
@@ -1621,9 +1642,16 @@ function createMessageHandler({
         descricao: descricaoGerada
       });
 
+      const respNomeFinal = info.responsavelNome || nomeSolicitante(contato, numero);
+      const respTelFinal = info.responsavelTelefone || numero;
+      const cadastradoPor = (info.responsavelTelefone && info.responsavelTelefone !== numero) ? nomeSolicitante(contato, numero) : null;
+
       const dadosAgendamento = {
-        solicitanteId: numero,
-        solicitanteNome: nomeSolicitante(contato, numero),
+        solicitanteId: respTelFinal,
+        solicitanteNome: respNomeFinal,
+        responsavelNome: respNomeFinal,
+        responsavelTelefone: respTelFinal,
+        cadastradoPor,
         evento: info.nome,
         local: info.local,
         rede: info.rede,
@@ -1655,7 +1683,7 @@ function createMessageHandler({
         await consultarPastorConcorrenciaSalao({
           pastor: pastorResponsavel,
           atendimento: conflitosPastoral[0],
-          solicitante: nomeSolicitante(contato, numero),
+          solicitante: respNomeFinal,
           tipoAtividade: "Evento",
           nomeAtividade: info.nome,
           dataFormatada,
@@ -1676,7 +1704,10 @@ function createMessageHandler({
 
       // Sem conflito pastoral: salva e envia diretamente para a secretaria
       const codigo = salvarPendente(dadosAgendamento);
-      const resumoGrupo = `🔔 *NOVO AGENDAMENTO SOLICITADO*\n\n👤 *Solicitante:* ${nomeSolicitante(contato, numero)}\n📅 *Evento:* ${info.nome}\n📍 *Local:* ${info.local}\n🏢 *Depto:* ${info.rede}${cronogramaResumo}\n\n_Responda a este resumo com "marcar evento" ou "não marcar" para realizar o agendamento automático._\n\n_Código: ${codigo}_`;
+      const autorTextoGrupo = cadastradoPor
+        ? `👤 *Responsável:* ${respNomeFinal} (${respTelFinal})\n📝 *Cadastrado por:* ${cadastradoPor} (Secretaria)\n`
+        : `👤 *Solicitante:* ${respNomeFinal}\n`;
+      const resumoGrupo = `🔔 *NOVO AGENDAMENTO SOLICITADO*\n\n${autorTextoGrupo}📅 *Evento:* ${info.nome}\n📍 *Local:* ${info.local}\n🏢 *Depto:* ${info.rede}${cronogramaResumo}\n\n_Responda a este resumo com "marcar evento" ou "não marcar" para realizar o agendamento automático._\n\n_Código: ${codigo}_`;
       await notificarSecretaria(client, resumoGrupo);
 
       const resumo = `✅ *Solicitação de Agendamento Enviada!*\n\n*Evento:* ${info.nome}\n*Local:* ${info.local}\n*Departamento:* ${info.rede}${cronogramaResumo}\n\n🧹 *Compromisso com o Salão e Dependências:*\nLembramos que o salão deve ser entregue após o evento exatamente da mesma forma como foi encontrado (organização das cadeiras, lixo recolhido e limpeza geral).\n\nAguarde a confirmação da secretaria!\n\nDigite *menu* para voltar ao menu principal.`;
@@ -4460,8 +4491,65 @@ function createMessageHandler({
 
             info.rede = rede.nome;
             console.log(`[Agendamento] Rede selecionada: ${info.rede}`);
+
+            // Se for secretária / admin, pergunta quem é o líder responsável pelo evento
+            if (isUsuarioSecretaria(usuario, numero)) {
+              const lideres = obterListaLideresParaSelecao();
+              if (lideres.length > 0) {
+                info.lideresDisponiveis = lideres;
+                info.etapa = "evento_responsavel";
+                let textoLideres = `👤 *Quem é o Líder ou Pastor Responsável pelo Evento?*\n\n` +
+                  `Ele(a) receberá as mensagens de aviso, confirmação de aprovação, formulário obrigatório e lembretes.\n\n`;
+                lideres.forEach((l, idx) => {
+                  textoLideres += `${idx + 1} - ${l.nome}${l.departamento ? ` (${l.departamento})` : ""}\n`;
+                });
+                textoLideres += `0 - Eu mesma (${nomeSolicitante(contato, numero)})\n\n` +
+                  `Digite o número do responsável da lista (ou o nome/telefone):`;
+                return msg.reply(textoLideres);
+              }
+            }
+
             info.etapa = "evento_mes";
             return msg.reply("📅 Para qual *mês* você quer agendar?\nDigite o número (ex: 5 para Maio, meses como *11 e 1*, ou digite *contínuo* para o ano todo):");
+          }
+
+          if (info.etapa === "evento_responsavel") {
+            const entrada = msg.body.trim();
+            const lideres = info.lideresDisponiveis || obterListaLideresParaSelecao();
+            let responsavelEscolhido = null;
+
+            if (entrada === "0" || /eu|mesma|mim/i.test(entrada)) {
+              responsavelEscolhido = {
+                nome: nomeSolicitante(contato, numero),
+                telefone: numero,
+              };
+            } else {
+              const idx = parseInt(entrada, 10);
+              if (!isNaN(idx) && idx >= 1 && idx <= lideres.length) {
+                responsavelEscolhido = lideres[idx - 1];
+              } else {
+                const busca = entrada.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                responsavelEscolhido = lideres.find((l) => {
+                  const n = String(l.nome || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                  const t = String(l.telefone || "").replace(/\D/g, "");
+                  return n.includes(busca) || t.includes(entrada.replace(/\D/g, ""));
+                });
+              }
+            }
+
+            if (!responsavelEscolhido) {
+              return msg.reply(`❌ Líder não encontrado. Por favor, escolha um número de 1 a ${lideres.length}, digite 0 para você mesma, ou digite o nome do líder:`);
+            }
+
+            info.responsavelNome = responsavelEscolhido.nome;
+            info.responsavelTelefone = responsavelEscolhido.telefone;
+            console.log(`[Agendamento] Responsável definido: ${info.responsavelNome} (${info.responsavelTelefone})`);
+
+            info.etapa = "evento_mes";
+            return msg.reply(
+              `✅ Responsável definido: *${info.responsavelNome}*\n\n` +
+              `📅 Para qual *mês* você quer agendar?\nDigite o número (ex: 5 para Maio, meses como *11 e 1*, ou digite *contínuo* para o ano todo):`
+            );
           }
 
           if (info.etapa === "evento_mes") {
@@ -6513,8 +6601,64 @@ function createMessageHandler({
             const depto = msg.body.trim();
             if (!depto) return msg.reply("❌ Por favor, informe o departamento da reunião:");
             info.reuniaoDepartamento = depto;
+
+            if (isUsuarioSecretaria(usuario, numero)) {
+              const lideres = obterListaLideresParaSelecao();
+              if (lideres.length > 0) {
+                info.lideresDisponiveis = lideres;
+                info.etapa = "reuniao_responsavel";
+                let textoLideres = `👤 *Quem é o Líder ou Pastor Responsável pela Reunião?*\n\n` +
+                  `Ele(a) receberá o aviso de confirmação e a Ata de Reunião no WhatsApp.\n\n`;
+                lideres.forEach((l, idx) => {
+                  textoLideres += `${idx + 1} - ${l.nome}${l.departamento ? ` (${l.departamento})` : ""}\n`;
+                });
+                textoLideres += `0 - Eu mesma (${nomeSolicitante(contato, numero)})\n\n` +
+                  `Digite o número do responsável da lista (ou o nome/telefone):`;
+                return msg.reply(textoLideres);
+              }
+            }
+
             info.etapa = "reuniao_data";
             return msg.reply("2️⃣ Para qual *data* seria a reunião? (Ex: 25/10 ou 25/10/2026)");
+          }
+
+          if (info.etapa === "reuniao_responsavel") {
+            const entrada = msg.body.trim();
+            const lideres = info.lideresDisponiveis || obterListaLideresParaSelecao();
+            let responsavelEscolhido = null;
+
+            if (entrada === "0" || /eu|mesma|mim/i.test(entrada)) {
+              responsavelEscolhido = {
+                nome: nomeSolicitante(contato, numero),
+                telefone: numero,
+              };
+            } else {
+              const idx = parseInt(entrada, 10);
+              if (!isNaN(idx) && idx >= 1 && idx <= lideres.length) {
+                responsavelEscolhido = lideres[idx - 1];
+              } else {
+                const busca = entrada.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                responsavelEscolhido = lideres.find((l) => {
+                  const n = String(l.nome || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                  const t = String(l.telefone || "").replace(/\D/g, "");
+                  return n.includes(busca) || t.includes(entrada.replace(/\D/g, ""));
+                });
+              }
+            }
+
+            if (!responsavelEscolhido) {
+              return msg.reply(`❌ Líder não encontrado. Por favor, escolha um número de 1 a ${lideres.length}, digite 0 para você mesma, ou digite o nome do líder:`);
+            }
+
+            info.responsavelNome = responsavelEscolhido.nome;
+            info.responsavelTelefone = responsavelEscolhido.telefone;
+            console.log(`[Reuniões] Responsável definido: ${info.responsavelNome} (${info.responsavelTelefone})`);
+
+            info.etapa = "reuniao_data";
+            return msg.reply(
+              `✅ Responsável definido: *${info.responsavelNome}*\n\n` +
+              `2️⃣ Para qual *data* seria a reunião? (Ex: 25/10 ou 25/10/2026)`
+            );
           }
 
           if (info.etapa === "reuniao_data") {
@@ -6572,10 +6716,18 @@ function createMessageHandler({
             }
             info.reuniaoLocal = local;
 
+            const respNomeFinal = info.responsavelNome || nomeSolicitante(contato, numero);
+            const respTelFinal = info.responsavelTelefone || numero;
+            const cadastradoPor = (info.responsavelTelefone && info.responsavelTelefone !== numero) ? nomeSolicitante(contato, numero) : null;
+
             const tituloReuniao = formatarTituloReuniao(info.reuniaoDepartamento);
             const dadosReuniao = {
               tipo: "reuniao",
-              solicitanteId: numero,
+              solicitanteId: respTelFinal,
+              solicitanteNome: respNomeFinal,
+              responsavelNome: respNomeFinal,
+              responsavelTelefone: respTelFinal,
+              cadastradoPor,
               evento: tituloReuniao,
               departamento: info.reuniaoDepartamento,
               local: info.reuniaoLocal,
@@ -6642,7 +6794,10 @@ function createMessageHandler({
 
               // Sem conflito pastoral: salva e envia diretamente para a secretaria
               const codigo = salvarPendente(dadosReuniao);
-              const resumoGrupo = `🤝 *NOVA REUNIÃO SOLICITADA*\n\n👤 *Solicitante:* ${nomeSolicitante(contato, numero)}\n🏢 *Departamento:* ${info.reuniaoDepartamento}\n📆 *Data:* ${info.reuniaoData.formatada}\n⏰ *Horário:* ${info.reuniaoHorarioInicio} - ${info.reuniaoHorarioFim}\n📍 *Local:* ${info.reuniaoLocal}\n\n_Responda a este resumo com "marcar reunião" ou "não marcar" para aprovar._\n\n_Código: ${codigo}_`;
+              const autorTextoGrupo = cadastradoPor
+                ? `👤 *Responsável:* ${respNomeFinal} (${respTelFinal})\n📝 *Cadastrado por:* ${cadastradoPor} (Secretaria)\n`
+                : `👤 *Solicitante:* ${respNomeFinal}\n`;
+              const resumoGrupo = `🤝 *NOVA REUNIÃO SOLICITADA*\n\n${autorTextoGrupo}🏢 *Departamento:* ${info.reuniaoDepartamento}\n📆 *Data:* ${info.reuniaoData.formatada}\n⏰ *Horário:* ${info.reuniaoHorarioInicio} - ${info.reuniaoHorarioFim}\n📍 *Local:* ${info.reuniaoLocal}\n\n_Responda a este resumo com "marcar reunião" ou "não marcar" para aprovar._\n\n_Código: ${codigo}_`;
               await notificarSecretaria(client, resumoGrupo);
 
               const resumoLider = `✅ *Solicitação de Reunião Enviada!*\n\n🏢 *Departamento:* ${info.reuniaoDepartamento}\n📆 *Data:* ${info.reuniaoData.formatada}\n⏰ *Horário:* ${info.reuniaoHorarioInicio} - ${info.reuniaoHorarioFim}\n📍 *Local:* ${info.reuniaoLocal}\n\nSua solicitação foi enviada para aprovação da secretaria. Assim que confirmada, você receberá a confirmação e a Ata de Reunião. 🙏\n\nDigite *menu* para voltar ao menu principal.`;

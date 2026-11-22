@@ -1,4 +1,5 @@
 const { isEventoExpiradoData } = require('./limpeza_eventos');
+const { listLideres } = require('./lideres');
 
 function renderLoginHtml(message = "", options = {}) {
   const portal = (typeof options === 'object' && options?.portal) || (typeof message === 'object' && message?.portal) || 'secretaria';
@@ -996,6 +997,19 @@ function renderRecuperarSenhaHtml(message = "", options = {}) {
 }
 
 function renderIndexHtml() {
+  const listaLideresPainel = (() => {
+    try {
+      const lds = listLideres ? listLideres() : [];
+      return lds.filter(l => l && l.nome && l.telefone).sort((a, b) => a.nome.localeCompare(b.nome));
+    } catch (_) {
+      return [];
+    }
+  })();
+  const optionsLideresPainel = listaLideresPainel.map(l => {
+    const d = l.departamento ? ` (${l.departamento})` : '';
+    return `<option value="${l.telefone}" data-nome="${String(l.nome).replace(/"/g, '&quot;')}">${l.nome}${d}</option>`;
+  }).join('');
+
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -2139,6 +2153,14 @@ function renderIndexHtml() {
             <input type="text" id="editorEventoTitulo" class="form-input" placeholder="Ex: Conferência de Mulheres 2026, Retiro de Jovens..." required />
           </div>
 
+          <div class="form-group">
+            <label class="form-label" for="editorEventoResponsavel">👤 Líder / Pastor Responsável pelo Evento</label>
+            <select id="editorEventoResponsavel" class="form-input">
+              <option value="">-- Selecione o líder ou pastor responsável (opcional) --</option>
+              ${optionsLideresPainel}
+            </select>
+          </div>
+
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 1.2rem;">
             <div>
               <label class="form-label" for="editorEventoData">Data do Evento</label>
@@ -2892,6 +2914,9 @@ function renderIndexHtml() {
       const whatsappContato = document.getElementById('editorEventoWhatsContato').value.trim();
       const whatsappMensagem = document.getElementById('editorEventoWhatsMensagem').value.trim();
       const linkExterno = document.getElementById('editorEventoLinkExterno').value.trim();
+      const selResp = document.getElementById('editorEventoResponsavel');
+      const responsavelTelefone = selResp ? selResp.value : '';
+      const responsavelNome = (selResp && selResp.selectedOptions[0]) ? selResp.selectedOptions[0].getAttribute('data-nome') : '';
 
       if (!titulo) {
         mostrarToast('Informe o nome do evento.', 'erro');
@@ -2916,6 +2941,10 @@ function renderIndexHtml() {
         whatsappContato,
         whatsappMensagem,
         linkExterno,
+        responsavel_nome: responsavelNome || null,
+        responsavel_telefone: responsavelTelefone || null,
+        responsavelNome: responsavelNome || null,
+        responsavelTelefone: responsavelTelefone || null,
         perguntas: perguntasBuilderLista,
         ativo: 1
       };

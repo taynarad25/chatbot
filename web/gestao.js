@@ -13,7 +13,7 @@ const {
 const { notificarSecretaria } = require("../bot/secretaria");
 const { REDES } = require("../bot/redes");
 const { AGENDAS_INTERNAS } = require("../bot/agendasInternas");
-const { loadLideres } = require("./lideres");
+const { loadLideres, listLideres } = require("./lideres");
 const { loadUsers } = require("./users");
 
 const LISTA_TODOS_DEPARTAMENTOS = [
@@ -219,6 +219,8 @@ function obterPerfilGestao(session) {
     departamentos = (isAdmin || isPastor || isDiretor) ? [...LISTA_TODOS_DEPARTAMENTOS] : ['Geral'];
   }
 
+  const isSecretaria = isAdmin || cargos.includes('secretaria') || username === 'gabriela' || username === 'isabelly' || telefone === '5511942685501' || telefone === '5511970498716' || String(nomeExibicao).toLowerCase().includes('isabelly') || String(nomeExibicao).toLowerCase().includes('gabriela diniz');
+
   return {
     username,
     role,
@@ -230,6 +232,7 @@ function obterPerfilGestao(session) {
     isPastor,
     isDiretor,
     isLider,
+    isSecretaria: Boolean(isSecretaria),
     departamentos,
     departamentoPrincipal: departamentos[0] || 'Geral'
   };
@@ -1283,6 +1286,9 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       }
     }
 
+    const respNomeAcao = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || perfil?.nome || 'Líder';
+    const respTelAcao = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
+
     const dadosAcao = {
       tipo: 'acao',
       evento: nome_evento.trim(),
@@ -1298,17 +1304,24 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       local: local?.trim() || ENDERECO_IGREJA,
       ocupaSalao: ocupa_salao === 'sim',
       detalhes: detalhes?.trim() || 'Ação beneficente / venda de alimentos',
-      solicitanteNome: perfil?.nome || 'Líder',
-      solicitanteId: perfil?.telefone || perfil?.username || '',
+      solicitanteNome: respNomeAcao,
+      solicitanteId: respTelAcao,
+      responsavelNome: respNomeAcao,
+      responsavelTelefone: respTelAcao,
+      cadastradoPor: perfil?.nome || '',
       criadoVia: 'painel_web',
       criadoEm: new Date().toISOString()
     };
 
     const codigo = salvarPendente(dadosAcao);
 
+    const autorTextoAcao = (perfil?.nome && perfil.nome !== respNomeAcao)
+      ? `👤 *Responsável:* ${respNomeAcao} (${respTelAcao})\n📝 *Cadastrado por:* ${perfil.nome} (Secretaria)\n`
+      : `👤 *Responsável:* ${respNomeAcao} (${respTelAcao})\n`;
+
     const avisoGrupo =
       `🍲 *SOLICITAÇÃO DE AÇÃO / VENDA BENEFICENTE*\n\n` +
-      `👤 *Solicitante:* ${perfil?.nome} (${perfil?.telefone || perfil?.username})\n` +
+      autorTextoAcao +
       `🏢 *Departamento:* ${departamento}\n` +
       `🍛 *Ação / Venda:* ${nome_evento.trim()}\n` +
       `📆 *Data:* ${data}\n` +
@@ -1370,6 +1383,9 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       throw new Error(confCulto.mensagem);
     }
 
+    const respNomeCulto = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || perfil?.nome || 'Pastor/Diretor';
+    const respTelCulto = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
+
     const dadosCultoTematico = {
       tipo: 'culto_tematico',
       evento: temaFinal,
@@ -1386,17 +1402,24 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       decoracao: decoracao?.trim() || 'Não',
       louvorDiferente: louvor_diferente?.trim() || 'Não',
       observacoes: observacoes?.trim() || 'Nenhuma',
-      solicitanteNome: perfil?.nome || 'Pastor/Diretor',
-      solicitanteId: perfil?.telefone || perfil?.username || '',
+      solicitanteNome: respNomeCulto,
+      solicitanteId: respTelCulto,
+      responsavelNome: respNomeCulto,
+      responsavelTelefone: respTelCulto,
+      cadastradoPor: perfil?.nome || '',
       criadoVia: 'painel_web',
       criadoEm: new Date().toISOString()
     };
 
     const codigo = salvarPendente(dadosCultoTematico);
 
+    const autorTextoCulto = (perfil?.nome && perfil.nome !== respNomeCulto)
+      ? `👤 *Responsável:* ${respNomeCulto} (${respTelCulto})\n📝 *Cadastrado por:* ${perfil.nome} (Secretaria)\n`
+      : `👤 *Responsável:* ${respNomeCulto} (${respTelCulto})\n`;
+
     const avisoGrupo =
       `✨ *SOLICITAÇÃO DE CULTO TEMÁTICO*\n\n` +
-      `👤 *Solicitante:* ${perfil?.nome} (${perfil?.telefone || perfil?.username})\n` +
+      autorTextoCulto +
       `📖 *Tema / Culto:* ${temaFinal}\n` +
       `📆 *Data:* ${dataFormatada}\n` +
       `⏰ *Horário:* ${horario_inicio} às ${horario_termino}\n` +
@@ -1482,6 +1505,9 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       throw new Error(conf.mensagem);
     }
 
+    const respNomeTreina = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || perfil?.nome || 'Líder';
+    const respTelTreina = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
+
     const dadosTreinamento = {
       tipo: 'treinamento',
       evento: nomeFinal,
@@ -1500,8 +1526,11 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       publico: publico?.trim() || 'Toda a Igreja',
       estimativaPessoas: estimativa_pessoas || '',
       observacoes: observacoes?.trim() || '',
-      solicitanteNome: perfil?.nome || 'Líder',
-      solicitanteId: perfil?.telefone || perfil?.username || '',
+      solicitanteNome: respNomeTreina,
+      solicitanteId: respTelTreina,
+      responsavelNome: respNomeTreina,
+      responsavelTelefone: respTelTreina,
+      cadastradoPor: perfil?.nome || '',
       criadoVia: 'painel_web',
       criadoEm: new Date().toISOString()
     };
@@ -1514,9 +1543,13 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
         blocos.map((b, i) => `  • Sessão ${i + 1}: ${b.data} das ${b.inicio || '19:30'} às ${b.fim || '21:30'}`).join('\n');
     }
 
+    const autorTextoTreina = (perfil?.nome && perfil.nome !== respNomeTreina)
+      ? `👤 *Responsável:* ${respNomeTreina} (${respTelTreina})\n📝 *Cadastrado por:* ${perfil.nome} (Secretaria)\n`
+      : `👤 *Responsável:* ${respNomeTreina} (${respTelTreina})\n`;
+
     const avisoGrupo =
       `🎓 *SOLICITAÇÃO DE TREINAMENTO / CURSO*\n\n` +
-      `👤 *Solicitante:* ${perfil?.nome} (${perfil?.telefone || perfil?.username})\n` +
+      autorTextoTreina +
       `🏢 *Ministério:* ${dadosTreinamento.departamento}\n` +
       `📖 *Treinamento:* ${nomeFinal}\n` +
       `${detalheDatas}\n` +
@@ -1550,6 +1583,9 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     }
 
     const [diaStr, mesStr, anoStr] = data.split('/');
+    const respNomeReu = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || perfil?.nome || 'Líder';
+    const respTelReu = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
+
     const dadosReuniao = {
       tipo: 'reuniao',
       departamento: departamento.trim(),
@@ -1561,8 +1597,11 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       horarioInicio: horario_inicio,
       horarioFim: horario_termino,
       local: local?.trim() || ENDERECO_IGREJA,
-      solicitanteNome: perfil?.nome || 'Líder',
-      solicitanteId: perfil?.telefone || perfil?.username || '',
+      solicitanteNome: respNomeReu,
+      solicitanteId: respTelReu,
+      responsavelNome: respNomeReu,
+      responsavelTelefone: respTelReu,
+      cadastradoPor: perfil?.nome || '',
       pauta: pauta?.trim() || 'Alinhamento ministerial',
       criadoVia: 'painel_web',
       criadoEm: new Date().toISOString()
@@ -1570,9 +1609,13 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
 
     const codigo = salvarPendente(dadosReuniao);
 
+    const autorTextoReu = (perfil?.nome && perfil.nome !== respNomeReu)
+      ? `👤 *Responsável:* ${respNomeReu} (${respTelReu})\n📝 *Cadastrado por:* ${perfil.nome} (Secretaria)\n`
+      : `👤 *Responsável:* ${respNomeReu} (${respTelReu})\n`;
+
     const avisoGrupo =
       `🤝 *SOLICITAÇÃO DE REUNIÃO DE LIDERANÇA*\n\n` +
-      `👤 *Solicitante:* ${perfil?.nome} (${perfil?.telefone || perfil?.username})\n` +
+      autorTextoReu +
       `🏢 *Departamento:* ${departamento}\n` +
       `📆 *Data:* ${data}\n` +
       `⏰ *Horário:* ${horario_inicio} às ${horario_termino}\n` +
@@ -1604,6 +1647,9 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     }
 
     const [diaStr, mesStr, anoStr] = data.split('/');
+    const respNomeEns = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || perfil?.nome || 'Líder';
+    const respTelEns = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
+
     const dadosEnsaio = {
       tipo: 'ensaio',
       departamento: departamento.trim(),
@@ -1615,8 +1661,11 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
       horarioInicio: horario_inicio,
       horarioFim: horario_termino,
       local: local?.trim() || ENDERECO_IGREJA,
-      solicitanteNome: perfil?.nome || 'Líder',
-      solicitanteId: perfil?.telefone || perfil?.username || '',
+      solicitanteNome: respNomeEns,
+      solicitanteId: respTelEns,
+      responsavelNome: respNomeEns,
+      responsavelTelefone: respTelEns,
+      cadastradoPor: perfil?.nome || '',
       pauta: pauta?.trim() || 'Ensaio geral',
       criadoVia: 'painel_web',
       criadoEm: new Date().toISOString()
@@ -1624,9 +1673,13 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
 
     const codigo = salvarPendente(dadosEnsaio);
 
+    const autorTextoEns = (perfil?.nome && perfil.nome !== respNomeEns)
+      ? `👤 *Responsável:* ${respNomeEns} (${respTelEns})\n📝 *Cadastrado por:* ${perfil.nome} (Secretaria)\n`
+      : `👤 *Responsável:* ${respNomeEns} (${respTelEns})\n`;
+
     const avisoGrupo =
       `🎵 *SOLICITAÇÃO DE ENSAIO*\n\n` +
-      `👤 *Solicitante:* ${perfil?.nome} (${perfil?.telefone || perfil?.username})\n` +
+      autorTextoEns +
       `🏢 *Ministério:* ${departamento}\n` +
       `📆 *Data:* ${data}\n` +
       `⏰ *Horário:* ${horario_inicio} às ${horario_termino}\n` +
@@ -2198,7 +2251,9 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     throw new Error('O nome do evento é obrigatório.');
   }
 
-  const liderFinal = nome_lider?.trim() || perfil?.nome || 'Líder Responsável';
+  const respNomeFinal = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || nome_lider?.trim() || perfil?.nome || 'Líder Responsável';
+  const respTelFinal = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
+  const liderFinal = respNomeFinal;
   const deptoFinal = departamento?.trim() || perfil?.departamentoPrincipal || 'Geral';
   const localFinal = local?.trim() || ENDERECO_IGREJA;
   const publicoFinal = publico === 'outro' ? (publico_outro?.trim() || 'Geral') : (publico || 'Toda a Igreja');
@@ -2232,8 +2287,11 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     : 'Não';
 
   const payloadCompleto = {
-    nome_lider: liderFinal,
-    telefone_lider: telefone_lider?.trim() || perfil?.telefone || '',
+    nome_lider: respNomeFinal,
+    telefone_lider: respTelFinal,
+    responsavel_nome: respNomeFinal,
+    responsavel_telefone: respTelFinal,
+    cadastradoPor: perfil?.nome || usuarioLogado?.username || '',
     departamento: deptoFinal,
     nome_evento: nome_evento.trim(),
     tipo_duracao,
@@ -2279,8 +2337,11 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     dataFormatada,
     horarioInicio: horario_inicio || '19:00',
     horarioFim: horario_termino || '21:30',
-    solicitanteNome: liderFinal,
-    solicitanteId: telefone_lider || usuarioLogado?.telefone || usuarioLogado?.username || '',
+    solicitanteNome: respNomeFinal,
+    solicitanteId: respTelFinal,
+    responsavelNome: respNomeFinal,
+    responsavelTelefone: respTelFinal,
+    cadastradoPor: perfil?.nome || usuarioLogado?.username || '',
     tipoDuracao: tipo_duracao,
     blocos: blocosArray,
     payload: payloadCompleto,
@@ -2295,7 +2356,7 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     departamento: deptoFinal,
     data: dataFormatada,
     dataMaximaDivulgacao: data_maxima_divulgacao || null,
-    solicitanteId: telefone_lider || usuarioLogado?.username,
+    solicitanteId: respTelFinal,
     payload: payloadCompleto,
     docUrl: ''
   });
@@ -2305,9 +2366,13 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     ? `\n\n💰 *Aviso da Tesouraria:* O líder informou que precisará de verba do ministério. Contato da tesouraria: *${CONTATO_TESOURARIA}*`
     : '';
 
+  const autorTextoEv = (perfil?.nome && perfil.nome !== respNomeFinal)
+    ? `👤 *Líder Responsável:* ${respNomeFinal} (${respTelFinal})\n📝 *Cadastrado por:* ${perfil.nome} (Secretaria)\n`
+    : `👤 *Líder Responsável:* ${respNomeFinal} (${respTelFinal})\n`;
+
   const avisoGrupo =
     `🎪 *NOVO EVENTO SOLICITADO VIA PAINEL WEB*\n\n` +
-    `👤 *Líder Responsável:* ${liderFinal} (${telefone_lider || usuarioLogado?.username})\n` +
+    autorTextoEv +
     `📅 *Evento:* ${nome_evento.trim()}\n` +
     `🏢 *Departamento:* ${deptoFinal}\n` +
     `📆 *Data:* ${dataFormatada}\n` +
@@ -2407,6 +2472,45 @@ function renderGestaoHtml({ user }) {
     ? LISTA_TODOS_DEPARTAMENTOS
     : perfil.departamentos;
   const deptosComDiretoriaESacerdotes = [...new Set([...(deptosParaForm || []), 'Diretoria', 'Sacerdotes'])];
+
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const listaLideresCadastrados = (() => {
+    const mapa = new Map();
+    try {
+      const lds = listLideres ? listLideres() : [];
+      lds.forEach(l => {
+        const tel = String(l.telefone || '').replace(/\D/g, '');
+        const nome = String(l.nome || '').trim();
+        if (nome && tel) {
+          mapa.set(tel, { nome, telefone: tel, departamento: l.departamento || (Array.isArray(l.departamentos) ? l.departamentos.join(', ') : '') || 'Líder' });
+        }
+      });
+    } catch (_) {}
+    try {
+      const usrs = loadUsers ? loadUsers() : {};
+      Object.values(usrs).forEach(u => {
+        const tel = String(u.telefone || '').replace(/\D/g, '');
+        const nome = String(u.nome || u.username || '').trim();
+        if (nome && tel && !mapa.has(tel)) {
+          mapa.set(tel, { nome, telefone: tel, departamento: u.role || 'Liderança' });
+        }
+      });
+    } catch (_) {}
+    return Array.from(mapa.values()).sort((a, b) => a.nome.localeCompare(b.nome));
+  })();
+
+  function montarOptionsResponsavel(idPrefix = '') {
+    if (!listaLideresCadastrados || listaLideresCadastrados.length === 0) {
+      return `<option value="${esc(perfil?.telefone || '')}" data-nome="${esc(perfil?.nome || 'Líder')}" selected>${esc(perfil?.nome || 'Líder')} (Você)</option>`;
+    }
+    let html = `<option value="">-- Selecione o líder / pastor responsável --</option>`;
+    listaLideresCadastrados.forEach(l => {
+      const isSelected = (perfil?.telefone && l.telefone === perfil.telefone) ? ' selected' : '';
+      const deptoTxt = l.departamento ? ` (${l.departamento})` : '';
+      html += `<option value="${esc(l.telefone)}" data-nome="${esc(l.nome)}"${isSelected}>${esc(l.nome)}${esc(deptoTxt)}</option>`;
+    });
+    return html;
+  }
 
   // Carrega instantaneamente os eventos do banco local (SQLite) para renderização imediata sem espera
   let eventosIniciais = [];
@@ -3632,6 +3736,18 @@ function renderGestaoHtml({ user }) {
               📌 O evento será enviado automaticamente para aprovação da Secretaria no WhatsApp.
             </div>
 
+            <div class="form-group" style="background: rgba(122, 43, 226, 0.05); padding: 12px; border-radius: 8px; border: 1px solid rgba(122, 43, 226, 0.2); margin-bottom: 14px;">
+              <label style="font-weight: 700; color: var(--cor-roxo); display: flex; align-items: center; gap: 6px;">
+                👤 Líder / Pastor Responsável pelo Evento *
+              </label>
+              <select class="form-control" id="ev_responsavel" required>
+                ${montarOptionsResponsavel('ev')}
+              </select>
+              <small style="color: var(--cor-subtexto); font-size: 0.78rem; display: block; margin-top: 4px;">
+                💡 Este líder receberá a confirmação de aprovação, formulário obrigatório e lembretes no WhatsApp.
+              </small>
+            </div>
+
             <div class="form-row two-cols">
               <div class="form-group">
                 <label>Nome do Evento *</label>
@@ -3777,6 +3893,18 @@ function renderGestaoHtml({ user }) {
               🤝 A reunião será registrada na agenda de Reuniões e a Ata gerada automaticamente.
             </div>
 
+            <div class="form-group" style="background: rgba(122, 43, 226, 0.05); padding: 12px; border-radius: 8px; border: 1px solid rgba(122, 43, 226, 0.2); margin-bottom: 14px;">
+              <label style="font-weight: 700; color: var(--cor-roxo); display: flex; align-items: center; gap: 6px;">
+                👤 Líder / Pastor Responsável pela Reunião *
+              </label>
+              <select class="form-control" id="reu_responsavel" required>
+                ${montarOptionsResponsavel('reu')}
+              </select>
+              <small style="color: var(--cor-subtexto); font-size: 0.78rem; display: block; margin-top: 4px;">
+                💡 O responsável selecionado receberá o aviso de aprovação e a Ata de Reunião no WhatsApp.
+              </small>
+            </div>
+
             <div class="form-row two-cols">
               <div class="form-group">
                 <label>Departamento / Ministério *</label>
@@ -3826,6 +3954,15 @@ function renderGestaoHtml({ user }) {
           <form id="formNovoEnsaio" onsubmit="submeterNovoEnsaio(event)">
             <div class="alert-banner info">
               🎵 O ensaio será registrado na agenda oficial com aviso à Secretaria.
+            </div>
+
+            <div class="form-group" style="background: rgba(122, 43, 226, 0.05); padding: 12px; border-radius: 8px; border: 1px solid rgba(122, 43, 226, 0.2); margin-bottom: 14px;">
+              <label style="font-weight: 700; color: var(--cor-roxo); display: flex; align-items: center; gap: 6px;">
+                👤 Líder Responsável pelo Ensaio *
+              </label>
+              <select class="form-control" id="ens_responsavel" required>
+                ${montarOptionsResponsavel('ens')}
+              </select>
             </div>
 
             <div class="form-row two-cols">
@@ -3879,6 +4016,15 @@ function renderGestaoHtml({ user }) {
           <form id="formNovoCultoTematico" onsubmit="submeterNovoCultoTematico(event)">
             <div class="alert-banner info" style="background: rgba(168, 85, 247, 0.12); border-color: rgba(168, 85, 247, 0.3); color: #c084fc;">
               ✨ <strong>Culto Temático:</strong> Modalidade exclusiva para Pastores e Diretores. O ideal é ser realizado aos domingos e não necessita de preenchimento de ficha de pós-evento.
+            </div>
+
+            <div class="form-group" style="background: rgba(122, 43, 226, 0.05); padding: 12px; border-radius: 8px; border: 1px solid rgba(122, 43, 226, 0.2); margin-bottom: 14px;">
+              <label style="font-weight: 700; color: var(--cor-roxo); display: flex; align-items: center; gap: 6px;">
+                👤 Pastor / Líder Responsável pelo Culto *
+              </label>
+              <select class="form-control" id="culto_responsavel" required>
+                ${montarOptionsResponsavel('culto')}
+              </select>
             </div>
 
             <div class="form-row two-cols">
@@ -3947,6 +4093,15 @@ function renderGestaoHtml({ user }) {
           <form id="formNovoTreinamento" onsubmit="submeterNovoTreinamento(event)">
             <div class="alert-banner info">
               🎓 Formulário para treinamentos, escolas e cursos ministeriais. Suporta múltiplas sessões/módulos e não exige ficha detalhada de pós-evento.
+            </div>
+
+            <div class="form-group" style="background: rgba(122, 43, 226, 0.05); padding: 12px; border-radius: 8px; border: 1px solid rgba(122, 43, 226, 0.2); margin-bottom: 14px;">
+              <label style="font-weight: 700; color: var(--cor-roxo); display: flex; align-items: center; gap: 6px;">
+                👤 Líder / Instrutor Responsável pelo Treinamento *
+              </label>
+              <select class="form-control" id="treina_responsavel" required>
+                ${montarOptionsResponsavel('treina')}
+              </select>
             </div>
 
             <div class="form-row two-cols">
@@ -4036,6 +4191,15 @@ function renderGestaoHtml({ user }) {
           <form id="formNovaAcao" onsubmit="submeterNovaAcao(event)">
             <div class="alert-banner info">
               🍲 Formulário rápido para ações e vendas beneficentes (Feijoada, Pastelada, Cantina, Bazar). Não requer preenchimento de ficha de evento detalhada.
+            </div>
+
+            <div class="form-group" style="background: rgba(122, 43, 226, 0.05); padding: 12px; border-radius: 8px; border: 1px solid rgba(122, 43, 226, 0.2); margin-bottom: 14px;">
+              <label style="font-weight: 700; color: var(--cor-roxo); display: flex; align-items: center; gap: 6px;">
+                👤 Líder Responsável pela Ação / Venda *
+              </label>
+              <select class="form-control" id="acao_responsavel" required>
+                ${montarOptionsResponsavel('acao')}
+              </select>
             </div>
 
             <div class="form-group">
@@ -5983,6 +6147,19 @@ function renderGestaoHtml({ user }) {
       window.location.href = '/gestao/login';
     }
 
+    function extrairDadosResponsavel(elemId) {
+      const el = document.getElementById(elemId);
+      if (!el || !el.value) return {};
+      const opt = el.selectedOptions ? el.selectedOptions[0] : null;
+      const nome = (opt && opt.getAttribute('data-nome')) ? opt.getAttribute('data-nome') : '';
+      return {
+        responsavel_telefone: el.value,
+        responsavel_nome: nome,
+        telefone_lider: el.value,
+        nome_lider: nome
+      };
+    }
+
     let enviandoSolicitacaoGlobal = false;
 
     async function submeterNovoCultoTematico(e) {
@@ -6016,6 +6193,7 @@ function renderGestaoHtml({ user }) {
         louvor_diferente: document.getElementById('culto_louvor')?.value || '',
         observacoes: document.getElementById('culto_obs')?.value || ''
       };
+      Object.assign(payload, extrairDadosResponsavel('culto_responsavel'));
 
       try {
         const res = await fetch('/gestao/api/solicitar', {
@@ -6098,6 +6276,7 @@ function renderGestaoHtml({ user }) {
         valor_inscricao: document.getElementById('ev_valor')?.value,
         precisa_valor_ministerio: document.getElementById('ev_tesouraria').value
       };
+      Object.assign(payload, extrairDadosResponsavel('ev_responsavel'));
 
       try {
         const res = await fetch('/gestao/api/solicitar', {
@@ -6151,6 +6330,7 @@ function renderGestaoHtml({ user }) {
         local: document.getElementById('reu_local').value,
         pauta: document.getElementById('reu_pauta').value
       };
+      Object.assign(payload, extrairDadosResponsavel('reu_responsavel'));
 
       try {
         const res = await fetch('/gestao/api/solicitar', {
@@ -6203,6 +6383,7 @@ function renderGestaoHtml({ user }) {
         local: document.getElementById('ens_local').value,
         pauta: document.getElementById('ens_pauta').value
       };
+      Object.assign(payload, extrairDadosResponsavel('ens_responsavel'));
 
       try {
         const res = await fetch('/gestao/api/solicitar', {
@@ -6259,6 +6440,7 @@ function renderGestaoHtml({ user }) {
         ocupa_salao: document.getElementById('acao_ocupa_salao').value,
         detalhes: document.getElementById('acao_detalhes').value
       };
+      Object.assign(payload, extrairDadosResponsavel('acao_responsavel'));
 
       try {
         const res = await fetch('/gestao/api/solicitar', {
@@ -6372,6 +6554,7 @@ function renderGestaoHtml({ user }) {
         estimativa_pessoas: document.getElementById('treina_estimativa')?.value || '',
         observacoes: document.getElementById('treina_obs')?.value || ''
       };
+      Object.assign(payload, extrairDadosResponsavel('treina_responsavel'));
 
       try {
         const res = await fetch('/gestao/api/solicitar', {
