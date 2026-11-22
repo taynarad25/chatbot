@@ -13,7 +13,7 @@ const {
 const { notificarSecretaria } = require("../bot/secretaria");
 const { REDES } = require("../bot/redes");
 const { AGENDAS_INTERNAS } = require("../bot/agendasInternas");
-const { loadLideres, listLideres } = require("./lideres");
+const { loadLideres, listLideres, isLiderOuPastorValido } = require("./lideres");
 const { loadUsers } = require("./users");
 
 const LISTA_TODOS_DEPARTAMENTOS = [
@@ -163,18 +163,21 @@ function obterPerfilGestao(session) {
     c === 'admin' || c === 'administrador'
   );
 
-  const isAdmin = role === 'admin' || username === 'admin';
+  const isAdmin = role === 'admin' || username === 'admin' || username === 'gabriela' || username === 'isabelly' || sessionTel === '5511942685501' || sessionTel === '5511970498716';
   const isPastor = isAdmin || role === 'pastor' || role === 'pastora' || Boolean(dadosPastoral && dadosPastoral.cargo.toLowerCase().includes('pastor')) || cargos.includes('pastor') || cargos.includes('pastora');
   const isDiretor = isPastor || role === 'diretor' || role === 'diretoria' || cargos.includes('diretor') || cargos.includes('diretoria') || username.includes('diretor') || username.includes('diretoria');
-  const isLider = isAdmin || isPastor || isDiretor || role === 'lider' || temPermissaoLideranca || username.startsWith('lider.');
+  
+  const userValidacao = liderEncontrado || { username, role, nome: sessionNome, telefone: sessionTel, cargos: [role] };
+  const ehLiderValido = isLiderOuPastorValido ? isLiderOuPastorValido(userValidacao) : temPermissaoLideranca;
+  const isLider = isAdmin || isPastor || isDiretor || (role === 'lider' && !cargos.includes('membro')) || ehLiderValido || (username.startsWith('lider.') && !cargos.includes('membro'));
 
-  // Se o usuário estiver na lista apenas como membro sem nenhum cargo de liderança:
-  if (liderEncontrado && !isLider && cargos.includes('membro')) {
+  // Se o usuário não possuir autorização de liderança (ex: membro comum)
+  if (!isLider || (cargos.includes('membro') && !temPermissaoLideranca && !isAdmin)) {
     return {
       username,
       role: 'membro',
-      nome: liderEncontrado.nome,
-      telefone: liderEncontrado.telefone,
+      nome: liderEncontrado?.nome || sessionNome || username,
+      telefone: liderEncontrado?.telefone || sessionTel || '',
       perfilTitulo: 'Membro',
       nivelAcesso: 0,
       isAdmin: false,
@@ -2479,20 +2482,25 @@ function renderGestaoHtml({ user }) {
     try {
       const lds = listLideres ? listLideres() : [];
       lds.forEach(l => {
+        if (!isLiderOuPastorValido(l)) return; // Exclui membros rigorosamente
         const tel = String(l.telefone || '').replace(/\D/g, '');
         const nome = String(l.nome || '').trim();
         if (nome && tel) {
-          mapa.set(tel, { nome, telefone: tel, departamento: l.departamento || (Array.isArray(l.departamentos) ? l.departamentos.join(', ') : '') || 'Líder' });
+          const depto = (Array.isArray(l.departamentos) && l.departamentos.length > 0)
+            ? l.departamentos.join(', ')
+            : (l.departamento || '');
+          mapa.set(tel, { nome, telefone: tel, departamento: depto });
         }
       });
     } catch (_) {}
     try {
       const usrs = loadUsers ? loadUsers() : {};
       Object.values(usrs).forEach(u => {
+        if (!isLiderOuPastorValido(u)) return; // Exclui membros rigorosamente
         const tel = String(u.telefone || '').replace(/\D/g, '');
         const nome = String(u.nome || u.username || '').trim();
         if (nome && tel && !mapa.has(tel)) {
-          mapa.set(tel, { nome, telefone: tel, departamento: u.role || 'Liderança' });
+          mapa.set(tel, { nome, telefone: tel, departamento: u.role || '' });
         }
       });
     } catch (_) {}
@@ -2506,7 +2514,7 @@ function renderGestaoHtml({ user }) {
     let html = `<option value="">-- Selecione o líder / pastor responsável --</option>`;
     listaLideresCadastrados.forEach(l => {
       const isSelected = (perfil?.telefone && l.telefone === perfil.telefone) ? ' selected' : '';
-      const deptoTxt = l.departamento ? ` (${l.departamento})` : '';
+      const deptoTxt = (l.departamento && l.departamento.toLowerCase() !== 'líder' && l.departamento.toLowerCase() !== 'lider') ? ` (${l.departamento})` : '';
       html += `<option value="${esc(l.telefone)}" data-nome="${esc(l.nome)}"${isSelected}>${esc(l.nome)}${esc(deptoTxt)}</option>`;
     });
     return html;

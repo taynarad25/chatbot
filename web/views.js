@@ -1,5 +1,5 @@
 const { isEventoExpiradoData } = require('./limpeza_eventos');
-const { listLideres } = require('./lideres');
+const { listLideres, isLiderOuPastorValido } = require('./lideres');
 
 function renderLoginHtml(message = "", options = {}) {
   const portal = (typeof options === 'object' && options?.portal) || (typeof message === 'object' && message?.portal) || 'secretaria';
@@ -1000,13 +1000,13 @@ function renderIndexHtml() {
   const listaLideresPainel = (() => {
     try {
       const lds = listLideres ? listLideres() : [];
-      return lds.filter(l => l && l.nome && l.telefone).sort((a, b) => a.nome.localeCompare(b.nome));
+      return lds.filter(l => l && l.nome && l.telefone && isLiderOuPastorValido(l)).sort((a, b) => a.nome.localeCompare(b.nome));
     } catch (_) {
       return [];
     }
   })();
   const optionsLideresPainel = listaLideresPainel.map(l => {
-    const d = l.departamento ? ` (${l.departamento})` : '';
+    const d = (l.departamento && l.departamento.toLowerCase() !== 'líder' && l.departamento.toLowerCase() !== 'lider') ? ` (${l.departamento})` : '';
     return `<option value="${l.telefone}" data-nome="${String(l.nome).replace(/"/g, '&quot;')}">${l.nome}${d}</option>`;
   }).join('');
 

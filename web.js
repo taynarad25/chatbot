@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const { URL } = require("url");
 const { loadUsers, saveUser, deleteUser } = require("./web/users");
-const { listLideres, addLider, updateLider, removeLider, loadLideres } = require("./web/lideres");
+const { listLideres, addLider, updateLider, removeLider, loadLideres, isLiderOuPastorValido } = require("./web/lideres");
 const { validatePassword, hashPassword, createSession, isAuthenticated, getSession, setSessionCookie, clearSessionCookie, getSessionId, sessions, isAdmin } = require("./web/auth");
 const { renderLoginHtml, renderRegisterHtml, renderRecuperarSenhaHtml, renderIndexHtml } = require("./web/views");
 const { createRateLimiter } = require("./web/rateLimiter");
@@ -1344,20 +1344,15 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
                 }
               } catch (_) { }
 
-              if (lider) {
-                const cargos = (lider.cargos || []).map(c => String(c).toLowerCase().trim());
-                const temLideranca = cargos.some(c =>
-                  c === 'lider' || c === 'pastor' || c === 'pastora' ||
-                  c === 'diretor' || c === 'diretoria' || c === 'secretaria' ||
-                  c === 'admin' || c === 'administrador'
-                );
-                const ehAdmin = user.role === 'admin' || user.username === 'gabriela' || user.username === 'isabelly' || (lider.nome && (lider.nome.toLowerCase().includes('diniz') || lider.nome.toLowerCase().includes('isabelly')));
-                if (!temLideranca && !ehAdmin) {
-                  return sendJson(res, 403, {
-                    ok: false,
-                    message: "❌ Acesso não autorizado: Seu cadastro consta como Membro da igreja. O acesso a este painel é exclusivo para Líderes, Pastores e Diretores."
-                  });
-                }
+              const ehAdminGeral = user.role === 'admin' || user.username === 'gabriela' || user.username === 'isabelly' || (lider && lider.nome && (lider.nome.toLowerCase().includes('diniz') || lider.nome.toLowerCase().includes('isabelly')));
+              const usuarioParaAvaliar = lider || user;
+              const autorizadoLideranca = ehAdminGeral || (isLiderOuPastorValido ? isLiderOuPastorValido(usuarioParaAvaliar) : false);
+
+              if (!autorizadoLideranca) {
+                return sendJson(res, 403, {
+                  ok: false,
+                  message: "❌ Acesso não autorizado: Seu cadastro consta como Membro da igreja. O acesso a este painel é exclusivo para Líderes, Pastores e Diretores."
+                });
               }
 
               let nomeSessao = user.nome || lider?.nome || user.username;
@@ -1616,13 +1611,8 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
 
           // 2. Validação de Cargos: membro não tem acesso!
           if (liderEncontrado) {
-            const cargos = (liderEncontrado.cargos || []).map(c => String(c).toLowerCase().trim());
-            const ehLiderOuSuperior = cargos.some(c =>
-              c === 'lider' || c === 'pastor' || c === 'pastora' ||
-              c === 'diretor' || c === 'diretoria' || c === 'secretaria' ||
-              c === 'admin' || c === 'administrador'
-            );
-            if (!ehLiderOuSuperior) {
+            const ehAutorizado = isLiderOuPastorValido ? isLiderOuPastorValido(liderEncontrado) : false;
+            if (!ehAutorizado) {
               return sendJson(res, 403, {
                 ok: false,
                 message: "❌ Acesso não autorizado: Seu cadastro consta como Membro da igreja. O acesso a este portal é exclusivo para Líderes, Pastores e Diretores."
@@ -1774,7 +1764,7 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
           }
           const session = getSession(req);
           const perfil = gestao.obterPerfilGestao(session);
-          if (perfil && perfil.nivelAcesso === 0) {
+          if (!perfil || !perfil.isLider || perfil.nivelAcesso === 0 || perfil.role === 'membro') {
             res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
             return res.end(`
             <!DOCTYPE html>
@@ -1799,11 +1789,19 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
           if (!isAuthenticated(req)) return sendJson(res, 401, { ok: false, message: 'Não autorizado' });
           const session = getSession(req);
           const perfil = gestao.obterPerfilGestao(session);
+          if (!perfil || !perfil.isLider || perfil.nivelAcesso === 0 || perfil.role === 'membro') {
+            return sendJson(res, 403, { ok: false, message: 'Acesso exclusivo para líderes, pastores e diretores. Membros não possuem permissão.' });
+          }
           return sendJson(res, 200, { ok: true, perfil, user: perfil });
         }
 
         // API: Listar Eventos para o Calendário
         if (req.method === 'GET' && pathname === '/gestao/api/eventos') {
+          const session = getSession(req);
+          const perfil = gestao.obterPerfilGestao(session);
+          if (session && (!perfil || !perfil.isLider || perfil.nivelAcesso === 0 || perfil.role === 'membro')) {
+            return sendJson(res, 403, { ok: false, message: 'Acesso exclusivo para líderes, pastores e diretores. Membros não possuem permissão.' });
+          }
           const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
           const mes = urlObj.searchParams.get('mes');
           const ano = urlObj.searchParams.get('ano');
@@ -1811,8 +1809,6 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
           if (forcar) {
             gestao.limparCacheCalendario();
           }
-          const session = getSession(req);
-          const perfil = gestao.obterPerfilGestao(session);
           const eventos = await gestao.listarEventosCalendario({ user: perfil, mes, ano });
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return sendJson(res, 200, { ok: true, eventos });
@@ -1820,8 +1816,12 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
 
         // API: Listar Solicitações de Eventos
         if (req.method === 'GET' && pathname === '/gestao/api/solicitacoes') {
+          if (!isAuthenticated(req)) return sendJson(res, 401, { ok: false, message: 'Não autorizado' });
           const session = getSession(req);
           const perfil = gestao.obterPerfilGestao(session);
+          if (!perfil || !perfil.isLider || perfil.nivelAcesso === 0 || perfil.role === 'membro') {
+            return sendJson(res, 403, { ok: false, message: 'Acesso exclusivo para líderes, pastores e diretores. Membros não possuem permissão.' });
+          }
           const solicitacoes = gestao.listarSolicitacoes({ user: perfil });
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return sendJson(res, 200, { ok: true, solicitacoes });
@@ -1829,8 +1829,12 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
 
         // API: Listar Fichas de Eventos Preenchidas
         if (req.method === 'GET' && pathname === '/gestao/api/fichas') {
+          if (!isAuthenticated(req)) return sendJson(res, 401, { ok: false, message: 'Não autorizado' });
           const session = getSession(req);
           const perfil = gestao.obterPerfilGestao(session);
+          if (!perfil || !perfil.isLider || perfil.nivelAcesso === 0 || perfil.role === 'membro') {
+            return sendJson(res, 403, { ok: false, message: 'Acesso exclusivo para líderes, pastores e diretores. Membros não possuem permissão.' });
+          }
           const fichas = gestao.listarFichas({ user: perfil });
           return sendJson(res, 200, { ok: true, fichas });
         }
@@ -1841,7 +1845,7 @@ function startWebServer({ getStatus, startClient, cancelQr, disconnectClient, ge
             const body = await parseRequestBody(req);
             const session = getSession(req) || { username: 'Líder Conectado' };
             const perfil = gestao.obterPerfilGestao(session);
-            if (perfil && perfil.nivelAcesso === 0) {
+            if (!perfil || !perfil.isLider || perfil.nivelAcesso === 0 || perfil.role === 'membro') {
               return sendJson(res, 403, { ok: false, message: 'Acesso exclusivo para líderes, pastores e diretores. Membros não possuem permissão.' });
             }
             const resultado = await gestao.criarSolicitacaoEventoWeb(body, session, getClient);

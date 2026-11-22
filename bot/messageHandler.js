@@ -87,7 +87,7 @@ const {
   iniciarFluxoConsultaInscricoes,
   processarFluxoConsultaInscricoes,
 } = require("./consultaInscricoes");
-const { listLideres } = require("../web/lideres");
+const { listLideres, isLiderOuPastorValido } = require("../web/lideres");
 const financeiro = require("../web/financeiro");
 
 function isUsuarioSecretaria(usuario, numero) {
@@ -104,7 +104,7 @@ function isUsuarioSecretaria(usuario, numero) {
 function obterListaLideresParaSelecao() {
   try {
     const lds = listLideres ? listLideres() : [];
-    return lds.filter((l) => l && l.nome && l.telefone).sort((a, b) => a.nome.localeCompare(b.nome));
+    return lds.filter((l) => l && l.nome && l.telefone && isLiderOuPastorValido(l)).sort((a, b) => a.nome.localeCompare(b.nome));
   } catch (_) {
     return [];
   }

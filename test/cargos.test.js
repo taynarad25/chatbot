@@ -69,8 +69,8 @@ test("normalizarCargos: trata array, string e valores padrão", () => {
   assert.deepEqual(normalizarCargos(["lider", "lider"]), ["lider"]);
   assert.deepEqual(normalizarCargos('["lider", "diretor"]'), ["lider", "diretor"]);
   assert.deepEqual(normalizarCargos("pastor, membro"), ["pastor", "membro"]);
-  assert.deepEqual(normalizarCargos(null), ["lider"]);
-  assert.deepEqual(normalizarCargos([]), ["lider"]);
+  assert.deepEqual(normalizarCargos(null), ["membro"]);
+  assert.deepEqual(normalizarCargos([]), ["membro"]);
 });
 
 test("addLider: salva usuário com múltiplos cargos no banco SQLite", () => {
@@ -385,8 +385,8 @@ test("Simulação Bot: diretor consulta 'Ver todos os eventos da igreja' e visua
     id: "reuniao-diretoria-1",
     summary: "Reunião de Diretoria e Planejamento",
     calendarId: AGENDAS_INTERNAS.REUNIOES,
-    start: { dateTime: "2026-11-20T19:30:00-03:00" },
-    end: { dateTime: "2026-11-20T21:30:00-03:00" },
+    start: { dateTime: "2026-11-28T19:30:00-03:00" },
+    end: { dateTime: "2026-11-28T21:30:00-03:00" },
     location: "Igreja",
   };
 

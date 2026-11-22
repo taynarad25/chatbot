@@ -6,12 +6,24 @@ const db = require("../db");
 // precisar reiniciar o bot.
 const telefonesLideres = [];
 
+const CARGOS_LIDERANCA = [
+  "lider",
+  "líder",
+  "pastor",
+  "pastora",
+  "diretor",
+  "diretoria",
+  "secretaria",
+  "admin",
+  "administrador"
+];
+
 function normalizarTelefone(telefone) {
   return String(telefone || "").replace(/\D/g, "");
 }
 
 function normalizarCargos(cargos) {
-  if (!cargos) return ["lider"];
+  if (!cargos) return ["membro"];
   let arr = [];
   if (Array.isArray(cargos)) {
     arr = cargos;
@@ -27,14 +39,105 @@ function normalizarCargos(cargos) {
     .map((c) => String(c || "").toLowerCase().trim())
     .filter(Boolean);
   const unicos = Array.from(new Set(limpos));
-  return unicos.length > 0 ? unicos : ["lider"];
+  return unicos.length > 0 ? unicos : ["membro"];
+}
+
+function isLiderOuPastorValido(u) {
+  if (!u) return false;
+  const cargos = normalizarCargos(u.cargos);
+  const role = String(u.role || "").toLowerCase().trim();
+  const username = String(u.username || "").toLowerCase().trim();
+  const nome = String(u.nome || "").toLowerCase().trim();
+  const tel = String(u.telefone || "").replace(/\D/g, "");
+
+  // Secretárias / Administradores oficiais
+  if (
+    role === "admin" ||
+    username === "admin" ||
+    username === "gabriela" ||
+    username === "isabelly" ||
+    tel === "5511942685501" ||
+    tel === "5511970498716" ||
+    nome.includes("gabriela diniz") ||
+    nome.includes("isabelly lacerda")
+  ) {
+    return true;
+  }
+
+  // Se o cargo explícito for APENAS membro (ou não tiver nenhum cargo de liderança)
+  const temCargoLideranca = cargos.some((c) => CARGOS_LIDERANCA.includes(c));
+  if (!temCargoLideranca && !CARGOS_LIDERANCA.includes(role)) {
+    return false;
+  }
+
+  if (cargos.includes("membro") && !temCargoLideranca) {
+    return false;
+  }
+
+  // Pastores e Diretores têm acesso garantido
+  const ehPastorOuDiretor =
+    cargos.some((c) => ["pastor", "pastora", "diretor", "diretoria"].includes(c)) ||
+    role === "pastor" ||
+    role === "pastora" ||
+    role === "diretor" ||
+    role === "diretoria" ||
+    nome.startsWith("pastor ") ||
+    nome.startsWith("pastora ") ||
+    nome.startsWith("pr ") ||
+    nome.startsWith("pra ");
+  if (ehPastorOuDiretor) {
+    return true;
+  }
+
+  // Para líderes: deve ter um departamento/ministério real associado
+  // (Membros sem ministério não são líderes ativos da igreja)
+  const deptos = Array.isArray(u.departamentos) ? u.departamentos : (u.departamento ? [u.departamento] : []);
+  const temDeptoReal = deptos.some((d) => {
+    const dLimpo = String(d || "").trim().toLowerCase();
+    return dLimpo && dLimpo !== "líder" && dLimpo !== "lider" && dLimpo !== "membro" && dLimpo !== "geral" && dLimpo !== "nenhum";
+  });
+
+  return Boolean(temCargoLideranca && temDeptoReal);
 }
 
 function sincronizarTelefones() {
-  const rows = db.prepare("SELECT telefone, cargos FROM lideres").all();
+  const rows = db.prepare("SELECT telefone, cargos, departamento FROM lideres").all();
   telefonesLideres.length = 0;
-  const apenasLideres = rows.filter((r) => normalizarCargos(r.cargos).includes("lider"));
+  const apenasLideres = rows.filter((r) => {
+    const cargos = normalizarCargos(r.cargos);
+    return cargos.includes("lider") && !cargos.every((c) => c === "membro");
+  });
   telefonesLideres.push(...apenasLideres.map((r) => r.telefone));
+}
+
+function limparMembrosSemDepartamento() {
+  try {
+    const rows = db.prepare("SELECT telefone, nome, cargos, departamento FROM lideres").all();
+    const updateStmt = db.prepare("UPDATE lideres SET cargos = ? WHERE telefone = ?");
+    for (const r of rows) {
+      const nomeLower = String(r.nome || "").toLowerCase().trim();
+      const ehEspecial = nomeLower.includes("diniz") || nomeLower.includes("isabelly") || nomeLower.startsWith("pastor") || nomeLower.startsWith("pastora") || nomeLower.startsWith("pr ") || nomeLower.startsWith("pra ");
+      if (ehEspecial) continue;
+
+      const deptos = normalizarDepartamentos(r.departamento);
+      const temDeptoReal = deptos.some((d) => {
+        const dl = d.toLowerCase();
+        return dl && dl !== "líder" && dl !== "lider" && dl !== "membro" && dl !== "geral" && dl !== "nenhum";
+      });
+
+      if (!temDeptoReal) {
+        const cargosAtuais = normalizarCargos(r.cargos);
+        const ehPastorOuDiretor = cargosAtuais.some((c) => ["pastor", "pastora", "diretor", "diretoria"].includes(c));
+        if (!ehPastorOuDiretor) {
+          if (!cargosAtuais.includes("membro") || cargosAtuais.includes("lider")) {
+            updateStmt.run(JSON.stringify(["membro"]), r.telefone);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[Lideres] Aviso ao verificar membros na base de líderes:", err.message);
+  }
 }
 
 // Na primeira execução (banco ainda sem nenhum líder), semeia a partir da
@@ -117,6 +220,7 @@ function normalizarDataNascimento(dataStr) {
 function loadLideres() {
   try {
     seedFromEnvSeNecessario();
+    limparMembrosSemDepartamento();
     const rows = db.prepare("SELECT * FROM lideres").all();
     const lideres = {};
     for (const row of rows) {
@@ -248,4 +352,6 @@ module.exports = {
   normalizarDataNascimento,
   obterUsuarioPorTelefone,
   obterLideresPorDepartamento,
+  isLiderOuPastorValido,
+  CARGOS_LIDERANCA,
 };

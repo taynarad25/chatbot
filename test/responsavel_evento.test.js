@@ -8,10 +8,12 @@ const db = require("../db");
 const { montarResourceEvento } = require("../bot/agendamentoAutomatico");
 
 test("Responsável pelo Evento - Painel Web: dropdown de responsáveis em todos os formulários", async () => {
-  // Cadastra líderes de teste
+  // Cadastra líderes e membros de teste
   try {
     addLider({ nome: "Pastor André Teste", telefone: "5511999991111", cargos: ["pastor"], departamentos: ["Pastoral"] });
     addLider({ nome: "Líder Débora Teste", telefone: "5511999992222", cargos: ["lider"], departamentos: ["Rede de Mulheres"] });
+    addLider({ nome: "Membro David Teste", telefone: "5511999993333", cargos: ["membro"] });
+    addLider({ nome: "Membro Ana Teste", telefone: "5511999994444", cargos: [] });
   } catch (_) {}
 
   const sessionSecretaria = {
@@ -35,6 +37,19 @@ test("Responsável pelo Evento - Painel Web: dropdown de responsáveis em todos 
   assert.ok(html.includes("Pastor André Teste"), "Deve listar Pastor André nas opções de responsável");
   assert.ok(html.includes("5511999991111"), "Deve conter telefone do Pastor André nas opções");
   assert.ok(html.includes("Líder Débora Teste"), "Deve listar Líder Débora nas opções de responsável");
+
+  // Rigoroso: Membros JAMAIS podem aparecer na lista de responsáveis
+  assert.ok(!html.includes("Membro David Teste"), "Membro não pode constar na lista de responsáveis");
+  assert.ok(!html.includes("Membro Ana Teste"), "Membro sem departamento não pode constar na lista de responsáveis");
+  assert.ok(!html.includes("5511999993333"), "Telefone de membro não pode constar nas opções");
+  assert.ok(!html.includes("5511999994444"), "Telefone de membro não pode constar nas opções");
+  assert.ok(!html.includes("(Líder)"), "Não deve haver fallback fictício (Líder) para membros sem departamento");
+
+  // Membro comum não tem permissão de acesso ao site de gestão
+  const perfilMembro = gestao.obterPerfilGestao({ username: "membro.teste", telefone: "5511999993333" });
+  assert.equal(perfilMembro.isLider, false, "Membro deve ter isLider = false");
+  assert.equal(perfilMembro.nivelAcesso, 0, "Membro deve ter nivelAcesso = 0");
+  assert.equal(perfilMembro.role, "membro", "Perfil deve constar como membro");
 });
 
 test("Responsável pelo Evento - Painel Web: criarSolicitacaoEventoWeb grava responsável e cadastradoPor", async () => {
