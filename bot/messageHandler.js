@@ -817,7 +817,7 @@ function formatarDetalhesFichaEvento(formRow) {
   if (typeof formRow.payload === "string") {
     try {
       payload = JSON.parse(formRow.payload);
-    } catch {}
+    } catch { }
   } else if (typeof formRow.payload === "object" && formRow.payload !== null) {
     payload = formRow.payload;
   }
@@ -1250,8 +1250,8 @@ function createMessageHandler({
   const tempoEsperaConfigurado = typeof tempoEsperaSaudacaoMs !== "undefined"
     ? tempoEsperaSaudacaoMs
     : (typeof process.env.TEMPO_ESPERA_SAUDACAO_MS !== "undefined"
-        ? parseInt(process.env.TEMPO_ESPERA_SAUDACAO_MS, 10)
-        : (process.env.NODE_ENV === "test" ? 0 : 10000));
+      ? parseInt(process.env.TEMPO_ESPERA_SAUDACAO_MS, 10)
+      : (process.env.NODE_ENV === "test" ? 0 : 10000));
   const tempoEsperaRetornoConfigurado = typeof tempoEsperaRetornoMs !== "undefined"
     ? tempoEsperaRetornoMs
     : 0;
@@ -2740,7 +2740,7 @@ function createMessageHandler({
                         if (!dados.fimOriginal) dados.fimOriginal = evMatch.end?.dateTime || evMatch.end?.date;
                         if (dados.isDiaInteiroOriginal === undefined) dados.isDiaInteiroOriginal = !evMatch.start?.dateTime;
                       }
-                    } catch (_) {}
+                    } catch (_) { }
                   }
 
                   const resourcePatch = dados.campo ? montarResourcePatchAlteracao(dados) : null;
@@ -2886,15 +2886,54 @@ function createMessageHandler({
               }
 
               if (dados.tipo === "reuniao_cancelar") {
-                const { solicitanteId, evento, calendarId, eventId } = dados;
+                const { solicitanteId, evento } = dados;
+                let calId = dados.calendarId;
+                let evId = dados.eventId;
 
                 if (isCancelar) {
                   try {
-                    await calendar.events.delete({ calendarId, eventId });
+                    if ((!calId || !evId) && typeof buscarEventos === "function") {
+                      try {
+                        const agora = moment.tz("America/Sao_Paulo");
+                        const evs = await buscarEventos(
+                          agora.clone().startOf("year").subtract(1, "month").toISOString(),
+                          agora.clone().endOf("year").add(1, "year").toISOString()
+                        );
+                        const evMatch = (evs || []).find(e =>
+                          e.summary && e.summary.toLowerCase().trim() === String(evento || "").toLowerCase().trim()
+                        );
+                        if (evMatch) {
+                          calId = evMatch.calendarId;
+                          evId = evMatch.id;
+                        }
+                      } catch (eB) {
+                        console.warn("[Secretaria] Erro ao buscar reunião no calendar:", eB.message);
+                      }
+                    }
+
+                    if (calId && evId && calendar && calendar.events && typeof calendar.events.delete === "function") {
+                      try {
+                        await calendar.events.delete({ calendarId: calId, eventId: evId });
+                      } catch (delErr) {
+                        if (delErr.code === 404 || delErr.status === 404 || (delErr.message && delErr.message.includes("Not Found"))) {
+                          console.log(`[Secretaria] Reunião "${evento}" já havia sido excluída do Google Calendar.`);
+                        } else {
+                          throw delErr;
+                        }
+                      }
+                    } else {
+                      console.warn(`[Secretaria] Reunião "${evento}" não possuía calendarId/eventId válidos na exclusão (já não constava na agenda).`);
+                    }
                     removerPendente(codigo);
 
                     const feedback = `❌ *Reunião Desmarcada*\n\nSua solicitação para desmarcar a reunião "*${evento}*" foi aprovada e ela foi removida da agenda oficial.\n\nDigite *menu* para voltar ao menu principal.`;
-                    await client.sendMessage(solicitanteId, feedback);
+                    if (solicitanteId) {
+                      try {
+                        await client.sendMessage(solicitanteId, feedback);
+                      } catch (sendErr) {
+                        console.error(`[ALERTA:whatsapp] Erro ao enviar feedback de reunião para ${mascararTelefone(solicitanteId)}:`, sendErr.message);
+                      }
+                    }
                     console.log(`[Secretaria] Reunião desmarcada automaticamente para ${mascararTelefone(solicitanteId)}`);
                     return msg.reply(`✅ Reunião desmarcada na agenda e líder notificado.`);
                   } catch (err) {
@@ -2915,25 +2954,68 @@ function createMessageHandler({
                 }
               }
 
-              const { solicitanteId, evento, calendarId, eventId, eventIds } = dados;
+              const { solicitanteId, evento, eventIds } = dados;
+              let calId = dados.calendarId;
+              let evId = dados.eventId;
+              let evIds = eventIds;
 
               if (isCancelar) {
                 try {
-                  if (eventIds && Array.isArray(eventIds) && eventIds.length > 0) {
-                    for (const idSess of eventIds) {
+                  // Se não tem calendarId ou eventId, tenta buscar no Google Calendar pelo nome do evento
+                  if ((!calId || !evId) && (!evIds || evIds.length === 0) && typeof buscarEventos === "function") {
+                    try {
+                      const agora = moment.tz("America/Sao_Paulo");
+                      const evs = await buscarEventos(
+                        agora.clone().startOf("year").subtract(1, "month").toISOString(),
+                        agora.clone().endOf("year").add(1, "year").toISOString()
+                      );
+                      const evMatch = (evs || []).find(e =>
+                        e.summary && e.summary.toLowerCase().trim() === String(evento || "").toLowerCase().trim()
+                      );
+                      if (evMatch) {
+                        calId = evMatch.calendarId;
+                        evId = evMatch.id;
+                      }
+                    } catch (eB) {
+                      console.warn("[Secretaria] Erro ao buscar evento no calendar:", eB.message);
+                    }
+                  }
+
+                  if (calId && evIds && Array.isArray(evIds) && evIds.length > 0 && calendar && calendar.events && typeof calendar.events.delete === "function") {
+                    for (const idSess of evIds) {
                       try {
-                        await calendar.events.delete({ calendarId, eventId: idSess });
+                        await calendar.events.delete({ calendarId: calId, eventId: idSess });
                       } catch (errDel) {
-                        console.warn(`[Secretaria] Erro ao cancelar sessao ${idSess}:`, errDel.message);
+                        if (errDel.code === 404 || errDel.status === 404) {
+                          console.log(`[Secretaria] Sessão ${idSess} já havia sido excluída do Google Calendar.`);
+                        } else {
+                          console.warn(`[Secretaria] Erro ao cancelar sessao ${idSess}:`, errDel.message);
+                        }
+                      }
+                    }
+                  } else if (calId && evId && calendar && calendar.events && typeof calendar.events.delete === "function") {
+                    try {
+                      await calendar.events.delete({ calendarId: calId, eventId: evId });
+                    } catch (delErr) {
+                      if (delErr.code === 404 || delErr.status === 404 || (delErr.message && delErr.message.includes("Not Found"))) {
+                        console.log(`[Secretaria] Evento "${evento}" já havia sido excluído do Google Calendar.`);
+                      } else {
+                        throw delErr;
                       }
                     }
                   } else {
-                    await calendar.events.delete({ calendarId, eventId });
+                    console.warn(`[Secretaria] Evento "${evento}" não possuía calendarId/eventId válidos (já não existia no Google Calendar ou criado sem IDs). Removendo pendência e concluindo cancelamento.`);
                   }
                   removerPendente(codigo);
 
                   const feedback = `❌ *Evento Cancelado*\n\nSua solicitação de cancelamento do evento "*${evento}*" foi aprovada e o evento foi removido da agenda oficial.\n\nDigite *menu* para voltar ao menu principal.`;
-                  await client.sendMessage(solicitanteId, feedback);
+                  if (solicitanteId) {
+                    try {
+                      await client.sendMessage(solicitanteId, feedback);
+                    } catch (sErr) {
+                      console.warn(`[Secretaria] Não foi possível enviar feedback para ${solicitanteId}:`, sErr.message);
+                    }
+                  }
                   console.log(`[Secretaria] Cancelamento automático realizado para ${mascararTelefone(solicitanteId)}`);
                   return msg.reply(`✅ Evento cancelado na agenda e líder notificado.`);
                 } catch (err) {
@@ -3238,7 +3320,7 @@ function createMessageHandler({
           if (quoted && quoted.body) {
             textoCitado = `\n📌 *Em resposta a:* "${quoted.body.slice(0, 100).replace(/[\r\n]+/g, ' ')}..."`;
           }
-        } catch (_) {}
+        } catch (_) { }
 
         console.log(`[Mensagem Quoted] De: ${identificarUsuario(contato, numero, isLider, usuario)} | Resposta a mensagem da equipe: "${msg.body}"`);
 

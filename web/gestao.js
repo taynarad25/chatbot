@@ -2071,11 +2071,33 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     }
 
     // Se o evento já está confirmado na agenda oficial, cria pedido formal de cancelamento
+    let targetCalendarId = corpo.calendarId || null;
+    let targetEventId = corpo.eventId || (corpo.codigo && String(corpo.codigo).startsWith('gcal_') ? String(corpo.codigo).replace('gcal_', '') : null);
+
+    if ((!targetCalendarId || !targetEventId) && typeof injectedBuscarEventos === 'function') {
+      try {
+        const agora = moment.tz("America/Sao_Paulo");
+        const evs = await injectedBuscarEventos(
+          agora.clone().startOf('year').subtract(1, 'month').toISOString(),
+          agora.clone().endOf('year').add(1, 'year').toISOString()
+        );
+        const evMatch = (evs || []).find(e => 
+          e.summary && e.summary.toLowerCase().trim() === nome_evento.trim().toLowerCase()
+        );
+        if (evMatch) {
+          targetCalendarId = targetCalendarId || evMatch.calendarId;
+          targetEventId = targetEventId || evMatch.id;
+        }
+      } catch (_) {}
+    }
+
     const dadosCancelamento = {
       tipo: 'cancelar',
       evento: nome_evento.trim(),
       departamento: corpo.departamento?.trim() || '',
       dataFormatada: corpo.data || corpo.dataFormatada || '',
+      calendarId: targetCalendarId,
+      eventId: targetEventId,
       motivo: motivo.trim(),
       solicitanteNome: perfil?.nome || 'Líder',
       solicitanteId: perfil?.telefone || perfil?.username || '',
@@ -5790,6 +5812,8 @@ function renderGestaoHtml({ user }) {
         data: eventoSendoGerenciado.data || '',
         departamento: eventoSendoGerenciado.departamento || '',
         codigo: eventoSendoGerenciado.codigo || eventoSendoGerenciado.id,
+        calendarId: eventoSendoGerenciado.calendarId || '',
+        eventId: eventoSendoGerenciado.eventId || (eventoSendoGerenciado.id && String(eventoSendoGerenciado.id).startsWith('gcal_') ? String(eventoSendoGerenciado.id).replace('gcal_', '') : (eventoSendoGerenciado.id || '')),
         origem_status: eventoSendoGerenciado.status,
         motivo: document.getElementById('ger_canc_motivo').value
       };

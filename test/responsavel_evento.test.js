@@ -144,3 +144,76 @@ test("Google Calendar - montarResourceEvento inclui dados do responsável e auto
   assert.match(res.description, /Telefone: 5511988887777/);
   assert.match(res.description, /Cadastrado por: Gabriela Diniz \(Secretaria\)/);
 });
+
+test("Cancelamento de Evento: salva calendarId/eventId e tolera ausência sem crash", async () => {
+  const sessionSecretaria = {
+    username: "gabriela",
+    nome: "Gabriela Diniz",
+    role: "admin",
+    telefone: "5511942685501"
+  };
+
+  const { salvarPendente, buscarPendente, removerPendente } = require("../bot/pendentesAprovacao");
+  const { createMessageHandler } = require("../bot/messageHandler");
+
+  // 1. solicitarCancelamentoEventoWeb salva calendarId e eventId no pendente
+  const resWeb = await gestao.criarSolicitacaoEventoWeb({
+    tipo: "cancelar",
+    nome_evento: "Culto de Jovens Ruach",
+    calendarId: "agenda_ruach_123",
+    eventId: "gcal_ev_456",
+    motivo: "Mudança de planos",
+    data: "28/11/2026"
+  }, sessionSecretaria, () => null);
+
+  assert.ok(resWeb.ok);
+  const pendenteWeb = buscarPendente(resWeb.codigo);
+  assert.ok(pendenteWeb);
+  assert.equal(pendenteWeb.calendarId, "agenda_ruach_123");
+  assert.equal(pendenteWeb.eventId, "gcal_ev_456");
+
+  // 2. Simula pendente antigo sem calendarId e eventId (como ocorrido em produção)
+  const codSemId = salvarPendente({
+    tipo: "cancelar",
+    evento: "Evento Sem Ids Teste",
+    motivo: "Teste cancelamento sem id",
+    solicitanteId: "5511999992222"
+  });
+
+  let respostaBot = "";
+  const mockMsg = {
+    from: "1203630283838@g.us", // Mensagens Secretaria
+    body: "cancelar evento",
+    hasQuotedMsg: true,
+    async getQuotedMessage() {
+      return {
+        body: `🗑️ *PEDIDO DE CANCELAMENTO*\nCódigo: ${codSemId}`,
+        fromMe: true
+      };
+    },
+    async reply(texto) {
+      respostaBot = texto;
+      return { id: "msg_ok" };
+    }
+  };
+
+  const handler = createMessageHandler({
+    client: {
+      async sendMessage() { return { id: "msg_feedback" }; },
+      async getChats() { return [{ name: "Mensagens Secretaria", id: { _serialized: "1203630283838@g.us" } }]; }
+    },
+    calendar: {
+      events: {
+        async delete() { return {}; }
+      }
+    },
+    buscarEventos: async () => [],
+    lideres: []
+  });
+
+  await handler(mockMsg);
+
+  // Não deve lançar erro e deve concluir o cancelamento
+  assert.ok(respostaBot.includes("Evento cancelado na agenda") || respostaBot.includes("líder notificado"));
+  assert.equal(buscarPendente(codSemId), null, "Pendente deve ser removido com sucesso após cancelamento");
+});
