@@ -5384,7 +5384,7 @@ function createMessageHandler({
               return msg.reply(montarSubmenuLiderComunicacao());
             }
 
-            if (/inscri[cç][õo]es|inscritos|inscritas/i.test(escolha)) {
+            if (escolha === "3" || /inscri[cç][õo]es|inscritos|inscritas/i.test(escolha)) {
               return await iniciarFluxoConsultaInscricoes({
                 msg,
                 numero,
@@ -5399,7 +5399,12 @@ function createMessageHandler({
             }
 
             // Atalhos diretos preservados
-            if (escolha === "3" || /artes|flyers/i.test(escolha)) {
+            if (/aviso|comunicado/i.test(escolha)) {
+              info.fluxo = "comunicados";
+              info.etapa = "texto_comunicado";
+              return msg.reply("📢 *Solicitar aviso / comunicado no culto*\n\nPor favor, digite abaixo o texto do comunicado que você deseja que seja lido ou exibido nos cultos:");
+            }
+            if (/artes|flyers/i.test(escolha)) {
               info.fluxo = "artes_flyers";
               info.etapa = "artes_departamento";
               const redesUsuario = obterRedesParaUsuario(usuario);
@@ -5428,7 +5433,7 @@ function createMessageHandler({
               return msg.reply("🌐 *Agendamento de Evento Externo*\n\n1️⃣ Qual é o *nome do evento*?\n\n_Digite *menu* a qualquer momento para cancelar._");
             }
 
-            return msg.reply("❌ Opção inválida. Escolha 1 para Agenda e Eventos ou 2 para Comunicação e Mídia (ou digite *menu* para voltar).");
+            return msg.reply("❌ Opção inválida. Escolha 1 para Agenda e Eventos, 2 para Comunicação e Mídia ou 3 para Inscrições de Eventos (ou digite *menu* para voltar).");
           }
 
           if (info.etapa === "lider_sub_agenda") {

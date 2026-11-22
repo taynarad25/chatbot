@@ -1577,15 +1577,26 @@ test("opção 4: fluxo pastoral - comando inválido do pastor avisa no grupo", a
 });
 
 // ---------------------------------------------------------------------------
-// Fluxo de Artes e Flyers (Área do Líder - Opção 3)
+// Fluxo de Artes e Flyers (Área do Líder - Submenu Comunicação e Mídia)
 // ---------------------------------------------------------------------------
+
+test("área do líder: opção 3 abre fluxo de Inscrições de Eventos (e não mídias)", async () => {
+  const { handleMessage, etapas } = criarContexto();
+
+  await enviar(handleMessage, NUMERO_LIDER, "7");
+  const [resp3] = await enviar(handleMessage, NUMERO_LIDER, "3");
+  // Deve direcionar para Inscrições de Eventos (mensagem de inscrições ou fluxo de consulta)
+  assert.match(resp3, /Inscrições de Eventos/);
+  assert.doesNotMatch(resp3, /Solicitar artes e flyers/);
+});
 
 test("fluxo artes_flyers: solicita com sucesso sem imagem anexa", async () => {
   const { handleMessage, gruposEnviados, etapas } = criarContexto();
 
-  // 1. Inicia Área do Líder -> Artes e Flyers
+  // 1. Inicia Área do Líder -> Comunicação e Mídia -> Artes e Flyers
   const r1 = await enviar(handleMessage, NUMERO_LIDER, "7");
-  const r2 = await enviar(handleMessage, NUMERO_LIDER, "3");
+  await enviar(handleMessage, NUMERO_LIDER, "2");
+  const r2 = await enviar(handleMessage, NUMERO_LIDER, "2");
   assert.match(r2[0], /De qual departamento é a solicitação/);
 
   // 2. Escolhe departamento inválido e depois válido (7 - Rede de Homens)
@@ -1632,7 +1643,8 @@ test("fluxo artes_flyers: solicita com sucesso anexando imagem/mídia", async ()
 
   // Inicia e avança até a etapa da foto
   await enviar(handleMessage, NUMERO_LIDER, "7");
-  await enviar(handleMessage, NUMERO_LIDER, "3");
+  await enviar(handleMessage, NUMERO_LIDER, "2"); // Comunicação e Mídia
+  await enviar(handleMessage, NUMERO_LIDER, "2"); // Artes e Flyers
   await enviar(handleMessage, NUMERO_LIDER, "7");
   await enviar(handleMessage, NUMERO_LIDER, "1");
   await enviar(handleMessage, NUMERO_LIDER, "Detalhes da arte");
