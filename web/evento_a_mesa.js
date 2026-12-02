@@ -18,9 +18,14 @@ db.exec(`
 `);
 
 const DATA_EVENTO_A_MESA = '2026-12-12';
+const INSCRICOES_ENCERRADAS_A_MESA = true;
 
 function isEventoExpirado() {
   return isEventoExpiradoData(DATA_EVENTO_A_MESA);
+}
+
+function isInscricoesEncerradas() {
+  return INSCRICOES_ENCERRADAS_A_MESA || isEventoExpirado();
 }
 
 function normalizarTelefone(tel) {
@@ -261,8 +266,10 @@ function gerarResumoTextoAMesa() {
 
 module.exports = {
   DATA_EVENTO_A_MESA,
+  INSCRICOES_ENCERRADAS_A_MESA,
   URL_WEBAPP_A_MESA_PADRAO,
   isEventoExpirado,
+  isInscricoesEncerradas,
   salvarInscricaoAMesa,
   listarInscricoesAMesa,
   obterEstatisticasAMesa,

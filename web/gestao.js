@@ -2374,6 +2374,18 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     diaNum = parseInt(partes[0], 10);
     mesNum = parseInt(partes[1], 10);
     anoNum = parseInt(partes[2], 10) || moment().tz("America/Sao_Paulo").year();
+  } else if (tipo_duracao === 'consecutivo' && data_inicio_consecutivo) {
+    const mConsIni = moment.tz(data_inicio_consecutivo, ['DD/MM/YYYY', 'D/M/YYYY', 'YYYY-MM-DD', 'DD/MM', 'D/M'], 'America/Sao_Paulo');
+    if (mConsIni.isValid()) {
+      diaNum = mConsIni.date();
+      mesNum = mConsIni.month() + 1;
+      anoNum = mConsIni.year();
+      dataFormatada = data_fim_consecutivo
+        ? `${mConsIni.format('DD/MM/YYYY')} a ${data_fim_consecutivo}`
+        : mConsIni.format('DD/MM/YYYY');
+    } else {
+      dataFormatada = data_inicio_consecutivo;
+    }
   }
 
   let blocosArray = null;
@@ -2443,8 +2455,12 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     mes: mesNum,
     ano: anoNum,
     dataFormatada,
-    horarioInicio: horario_inicio || '19:00',
-    horarioFim: horario_termino || '21:30',
+    horarioInicio: (tipo_duracao === 'consecutivo' ? hora_inicio_consecutivo : horario_inicio) || '19:00',
+    horarioFim: (tipo_duracao === 'consecutivo' ? hora_fim_consecutivo : horario_termino) || '21:30',
+    dataInicio: tipo_duracao === 'consecutivo' ? (data_inicio_consecutivo || dataFormatada) : undefined,
+    dataFim: tipo_duracao === 'consecutivo' ? (data_fim_consecutivo || data_inicio_consecutivo || dataFormatada) : undefined,
+    horaInicio: tipo_duracao === 'consecutivo' ? (hora_inicio_consecutivo || horario_inicio || '19:00') : undefined,
+    horaFim: tipo_duracao === 'consecutivo' ? (hora_fim_consecutivo || horario_termino || '21:30') : undefined,
     solicitanteNome: respNomeFinal,
     solicitanteId: respTelFinal,
     responsavelNome: respNomeFinal,

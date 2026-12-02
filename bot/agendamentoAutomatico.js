@@ -1,14 +1,60 @@
 const moment = require("moment-timezone");
 
+function formatarDataComAno(dataRaw, ano) {
+  if (!dataRaw) return "";
+  const s = String(dataRaw).trim();
+  if (!s) return "";
+  // ISO YYYY-MM-DD -> DD/MM/YYYY
+  const matchIso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (matchIso) {
+    return `${matchIso[3].padStart(2, "0")}/${matchIso[2].padStart(2, "0")}/${matchIso[1]}`;
+  }
+  if (s.includes("/")) {
+    const partes = s.split("/");
+    if (partes.length === 2) {
+      return `${partes[0].padStart(2, "0")}/${partes[1].padStart(2, "0")}/${ano}`;
+    }
+    return s;
+  }
+  return `${s}/${ano}`;
+}
+
 // Monta o "resource" para a API do Google Calendar a partir dos dados da
 // solicitação pendente. `ano` é calculado pelo chamador no momento da aprovação.
 function montarResourceEvento(dados, ano) {
-  const { evento, rede, local, dia, mes, horarioInicio, horarioFim, isDiaInteiro, solicitanteNome, solicitanteId, responsavelNome, responsavelTelefone, cadastradoPor, tipoDuracao, dataInicio, dataFim, horaInicio, horaFim, descricao } = dados;
+  const {
+    evento,
+    nomeEvento,
+    rede,
+    departamento,
+    local,
+    dia,
+    mes,
+    horarioInicio,
+    horarioFim,
+    isDiaInteiro,
+    solicitanteNome,
+    solicitanteId,
+    responsavelNome,
+    responsavelTelefone,
+    cadastradoPor,
+    tipoDuracao,
+    dataInicio,
+    dataFim,
+    horaInicio,
+    horaFim,
+    descricao,
+    dataFormatada,
+    consecutivo,
+    payload,
+  } = dados || {};
 
+  const tituloFinal = evento || nomeEvento || "Evento";
+  const redeFinal = rede || departamento || "Geral";
   const respNome = responsavelNome || solicitanteNome;
   const respTel = responsavelTelefone || solicitanteId;
 
-  let desc = descricao || `Agendado via Bot - Solicitado pela Rede: ${rede}`;
+  let desc = descricao || `Agendado via Bot - Solicitado pela Rede: ${redeFinal}`;
   if (!descricao) {
     if (respNome) desc += `\n👤 Responsável: ${respNome}`;
     if (respTel) desc += `\n📞 Telefone: ${respTel}`;
@@ -16,35 +62,62 @@ function montarResourceEvento(dados, ano) {
   }
 
   const resource = {
-    summary: evento,
+    summary: tituloFinal,
     description: desc,
     location: local || "Comunidade Cristã Curados",
   };
 
+  // Resolve datas consecutivas mesmo quando vierem aninhadas em consecutivo / payload.consecutivo (painel web)
+  const consObj = consecutivo || payload?.consecutivo || {};
+  const rawDataInicio = dataInicio || consObj.dataInicio || dados?.data_inicio_consecutivo || "";
+  const rawDataFim = dataFim || consObj.dataFim || dados?.data_fim_consecutivo || "";
+  const rawHoraInicio = horaInicio || consObj.horaInicio || dados?.hora_inicio_consecutivo || horarioInicio || "19:00";
+  const rawHoraFim = horaFim || consObj.horaFim || dados?.hora_fim_consecutivo || horarioFim || "21:00";
+
   // Formato consecutivo (vários dias seguidos com horário de início e fim)
-  if (tipoDuracao === "consecutivo" || (dataInicio && dataFim)) {
-    const dIniStr = dataInicio.includes("/") ? dataInicio : `${dataInicio}/${ano}`;
-    const dFimStr = dataFim.includes("/") ? dataFim : `${dataFim}/${ano}`;
-    const hIni = horaInicio || horarioInicio || "19:00";
-    const hFim = horaFim || horarioFim || "21:00";
+  if ((tipoDuracao === "consecutivo" || (rawDataInicio && rawDataFim)) && (rawDataInicio || dataFormatada)) {
+    const dIniStr = formatarDataComAno(rawDataInicio || dataFormatada, ano);
+    const dFimStr = formatarDataComAno(rawDataFim || rawDataInicio || dataFormatada, ano);
+    const hIni = rawHoraInicio || "19:00";
+    const hFim = rawHoraFim || "21:00";
 
     const start = moment.tz(`${dIniStr} ${hIni}`, ["D/M/YYYY HH:mm", "DD/MM/YYYY HH:mm"], "America/Sao_Paulo");
-    const end = moment.tz(`${dFimStr} ${hFim}`, ["D/M/YYYY HH:mm", "DD/MM/YYYY HH:mm"], "America/Sao_Paulo");
+    let end = moment.tz(`${dFimStr} ${hFim}`, ["D/M/YYYY HH:mm", "DD/MM/YYYY HH:mm"], "America/Sao_Paulo");
 
-    resource.start = { dateTime: start.format(), timeZone: "America/Sao_Paulo" };
-    resource.end = { dateTime: end.format(), timeZone: "America/Sao_Paulo" };
-    return resource;
+    if (start.isValid()) {
+      if (!end.isValid() || end.isSameOrBefore(start)) {
+        end = start.clone().add(2, "hours");
+      }
+      resource.start = { dateTime: start.format(), timeZone: "America/Sao_Paulo" };
+      resource.end = { dateTime: end.format(), timeZone: "America/Sao_Paulo" };
+      return resource;
+    }
+  }
+
+  let diaFinal = dia;
+  let mesFinal = mes;
+  let anoFinal = dados?.ano || ano;
+  if ((!diaFinal || !mesFinal) && dataFormatada) {
+    const dNorm = formatarDataComAno(dataFormatada, ano);
+    const p = dNorm.split("/");
+    if (p.length >= 2) {
+      diaFinal = parseInt(p[0], 10);
+      mesFinal = parseInt(p[1], 10);
+      if (p[2]) anoFinal = parseInt(p[2], 10) || anoFinal;
+    }
   }
 
   // Compatibilidade legada apenas para registros antigos/testes
   if (isDiaInteiro) {
-    const start = moment.tz(`${dia}/${mes}/${ano}`, "D/M/YYYY", "America/Sao_Paulo");
+    const start = moment.tz(`${diaFinal}/${mesFinal}/${anoFinal}`, "D/M/YYYY", "America/Sao_Paulo");
     const end = start.clone().add(1, "day");
     resource.start = { date: start.format("YYYY-MM-DD") };
     resource.end = { date: end.format("YYYY-MM-DD") };
   } else {
-    const start = moment.tz(`${dia}/${mes}/${ano} ${horarioInicio}`, "D/M/YYYY HH:mm", "America/Sao_Paulo");
-    let end = moment.tz(`${dia}/${mes}/${ano} ${horarioFim}`, "D/M/YYYY HH:mm", "America/Sao_Paulo");
+    const hIniUnico = horarioInicio || rawHoraInicio || "19:00";
+    const hFimUnico = horarioFim || rawHoraFim || "21:30";
+    const start = moment.tz(`${diaFinal}/${mesFinal}/${anoFinal} ${hIniUnico}`, "D/M/YYYY HH:mm", "America/Sao_Paulo");
+    let end = moment.tz(`${diaFinal}/${mesFinal}/${anoFinal} ${hFimUnico}`, "D/M/YYYY HH:mm", "America/Sao_Paulo");
     // Se o término for menor ou igual ao início (ex: 22h às 01h), o evento atravessa a meia-noite
     if (end.isSameOrBefore(start)) {
       end = end.add(1, "day");
@@ -59,23 +132,28 @@ function montarResourceEvento(dados, ano) {
 // Monta lista de resources quando o evento possui múltiplos blocos espalhados (conferências)
 function montarResourcesMultiplosBlocos(dados, ano) {
   const blocos = Array.isArray(dados.blocos || dados.horarios) ? (dados.blocos || dados.horarios) : [];
-  return blocos.map((bloco, idx) => {
-    const dataStr = bloco.data.includes("/") ? bloco.data : `${bloco.data}/${ano}`;
-    const start = moment.tz(`${dataStr} ${bloco.inicio}`, ["D/M/YYYY HH:mm", "DD/MM/YYYY HH:mm"], "America/Sao_Paulo");
-    let end = moment.tz(`${dataStr} ${bloco.fim}`, ["D/M/YYYY HH:mm", "DD/MM/YYYY HH:mm"], "America/Sao_Paulo");
-    if (end.isSameOrBefore(start)) {
-      end = end.add(1, "day");
-    }
-    const rotulo = bloco.titulo || bloco.sessao || `Sessão ${idx + 1}`;
+  return blocos
+    .filter((bloco) => bloco && bloco.data)
+    .map((bloco, idx) => {
+      const dataStr = formatarDataComAno(bloco.data, ano);
+      const hIni = bloco.inicio || dados.horarioInicio || "19:00";
+      const hFim = bloco.fim || dados.horarioFim || "21:30";
+      const start = moment.tz(`${dataStr} ${hIni}`, ["D/M/YYYY HH:mm", "DD/MM/YYYY HH:mm"], "America/Sao_Paulo");
+      let end = moment.tz(`${dataStr} ${hFim}`, ["D/M/YYYY HH:mm", "DD/MM/YYYY HH:mm"], "America/Sao_Paulo");
+      if (end.isSameOrBefore(start)) {
+        end = end.add(1, "day");
+      }
+      const rotulo = bloco.titulo || bloco.sessao || `Sessão ${idx + 1}`;
+      const tituloBase = dados.evento || dados.nomeEvento || "Evento";
 
-    return {
-      summary: `${dados.evento} - ${rotulo}`,
-      description: dados.descricao || `Sessão ${idx + 1} do evento ${dados.evento}\nSolicitado pela Rede: ${dados.rede}`,
-      location: dados.local || "Comunidade Cristã Curados",
-      start: { dateTime: start.format(), timeZone: "America/Sao_Paulo" },
-      end: { dateTime: end.format(), timeZone: "America/Sao_Paulo" }
-    };
-  });
+      return {
+        summary: `${tituloBase} - ${rotulo}`,
+        description: dados.descricao || `Sessão ${idx + 1} do evento ${tituloBase}\nSolicitado pela Rede: ${dados.rede || dados.departamento || "Geral"}`,
+        location: dados.local || "Comunidade Cristã Curados",
+        start: { dateTime: start.format(), timeZone: "America/Sao_Paulo" },
+        end: { dateTime: end.format(), timeZone: "America/Sao_Paulo" }
+      };
+    });
 }
 
 // Monta o "resource" de patch para aplicar automaticamente uma alteração

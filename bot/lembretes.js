@@ -702,7 +702,7 @@ async function processarLembretesEventos({
           dataInicioCanon = mSt.format("YYYY-MM-DD");
         }
       }
-    } catch (_) {}
+    } catch (_) { }
     const tipoChave = isReuniaoEv ? "reuniao" : isPastoralEv ? "pastoral" : "evento";
     // Chave única por tipo + título normalizado + data em São Paulo (impede duplicatas entre agendas ou fusos UTC/-03:00)
     const chaveSemId = `${tipoChave}_${titNorm}_${dataInicioCanon}`;
@@ -2213,15 +2213,7 @@ function iniciarAgendadorLembretes({
         console.error("[Agendador Lembretes] Erro em agenda secretárias:", e7.message);
       }
 
-      // 8. Atualizações de inscritas para líderes da Rede de Mulheres (faltando 10, 5 e 3 dias)
-      try {
-        const { processarNotificacoesRedeMulheres } = require("../web/culto_mulheres_notificacoes");
-        await processarNotificacoesRedeMulheres({ client });
-      } catch (errMulheres) {
-        console.error("[Agendador Lembretes] Erro na rotina Rede de Mulheres:", errMulheres.message);
-      }
-
-      // 9. Limpeza automática: todo dia seguinte a um evento, apaga pendências do evento encerrado
+      // 8. Limpeza automática: todo dia seguinte a um evento, apaga pendências do evento encerrado
       limparLembretesEventosPassados();
 
       registrarExecucaoRotina("rotina_diaria_lembretes", diaHoje);

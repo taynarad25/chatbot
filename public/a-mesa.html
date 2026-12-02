@@ -543,63 +543,29 @@
             </div>
         </section>
 
-        <!-- FORMULÁRIO DE INSCRIÇÃO SIMPLES -->
-        <section class="form-section">
-            <div class="form-header">
-                <h2>Garanta sua vaga <span>À Mesa</span></h2>
-                <p>Preencha os dados abaixo para confirmar sua presença neste encontro especial de gratidão e propósito.</p>
-                <div>
-                    <span class="badge-individual">👤 Inscrição Individual por Mulher</span>
+        <!-- AVISO DE INSCRIÇÕES ENCERRADAS -->
+        <section class="form-section" style="text-align: center;">
+            <div class="form-header" style="margin-bottom: 0;">
+                <div style="font-size: 3rem; margin-bottom: 12px;">🔒</div>
+                <h2>Inscrições <span>Encerradas</span></h2>
+                <p style="max-width: 520px; margin: 14px auto 20px; font-size: 1rem; color: #e5e7eb;">
+                    As inscrições para o encontro <strong>À Mesa: Com Gratidão e Propósito</strong> foram encerradas.
+                    Agradecemos imensamente pelo carinho e interesse de todas!
+                </p>
+                <div style="margin-top: 16px;">
+                    <span class="badge-individual" style="background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5;">
+                        🔒 Vagas Preenchidas • Inscrições Encerradas
+                    </span>
+                </div>
+                <p style="margin-top: 22px; font-size: 0.9rem; color: #fae8a4;">
+                    Para quem já garantiu sua vaga, nos vemos no dia <strong>12/12/2026 às 16h</strong>! 💛
+                </p>
+                <div style="margin-top: 24px;">
+                    <a href="/" style="display: inline-block; background: linear-gradient(135deg, #dfb743 0%, #c59b27 100%); color: #0f1015; text-decoration: none; padding: 13px 28px; border-radius: 12px; font-weight: 800; font-size: 0.95rem;">
+                        ← Voltar para a Página Inicial
+                    </a>
                 </div>
             </div>
-
-            <form id="formAMesa" onsubmit="realizarInscricao(event)">
-                <!-- Nome Completo -->
-                <div class="form-group">
-                    <label for="campoNome">Nome Completo <span class="required">*</span></label>
-                    <div class="input-wrapper">
-                        <span class="input-icon">👤</span>
-                        <input 
-                            type="text" 
-                            id="campoNome" 
-                            name="nome" 
-                            class="form-control" 
-                            placeholder="Ex: Maria Aparecida da Silva" 
-                            required 
-                            autocomplete="name"
-                            maxlength="100"
-                        >
-                    </div>
-                </div>
-
-                <!-- Telefone / WhatsApp -->
-                <div class="form-group">
-                    <label for="campoTelefone">Telefone / WhatsApp <span class="required">*</span></label>
-                    <div class="input-wrapper">
-                        <span class="input-icon">📱</span>
-                        <input 
-                            type="tel" 
-                            id="campoTelefone" 
-                            name="telefone" 
-                            class="form-control" 
-                            placeholder="(11) 99999-9999" 
-                            required 
-                            autocomplete="tel"
-                            maxlength="15"
-                            oninput="mascaraTelefone(this)"
-                        >
-                    </div>
-                    <div class="input-help">
-                        <span>🔒</span>
-                        <span>Seu número será utilizado para confirmações e avisos do encontro.</span>
-                    </div>
-                </div>
-
-                <!-- Botão de Envio -->
-                <button type="submit" id="btnSubmit" class="submit-btn">
-                    <span>✨ Confirmar Minha Inscrição Gratuita</span>
-                </button>
-            </form>
         </section>
 
     </main>

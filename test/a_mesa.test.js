@@ -99,17 +99,16 @@ test('Auto-Limpeza dos Eventos no Dia Seguinte', async (t) => {
 test('Verificação dos Cards em home.html e Planilha/Fichas À Mesa', () => {
   const homeHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'home.html'), 'utf8');
 
-  // Sala de Oração com Saiba Mais (WhatsApp)
-  assert.ok(homeHtml.includes('card-sala-oracao'));
-  assert.ok(homeHtml.includes('data-event-date="2026-11-28"'));
-  assert.ok(homeHtml.includes('Sala de Oração • Lâmpada e Luz'));
-  assert.ok(homeHtml.includes('Clique aqui para saber mais'));
+  // Eventos antigos expirados (Destemidos, Intercessão, Sala de Oração) foram removidos do site
+  assert.ok(!homeHtml.includes('data-event-date="2026-11-28"'), 'Evento passado Sala de Oração deve ter sido removido de home.html');
+  assert.ok(!homeHtml.includes('data-event-date="2026-11-14"'), 'Evento passado Destemidos deve ter sido removido de home.html');
+  assert.ok(!homeHtml.includes('data-event-date="2026-11-15"'), 'Evento passado Intercessão deve ter sido removido de home.html');
 
-  // À Mesa com link de inscrição /a-mesa e adendo das líderes Gisa e Gláucia
+  // À Mesa com aviso de Inscrições Encerradas e adendo das líderes Gisa e Gláucia
   assert.ok(homeHtml.includes('card-a-mesa'));
   assert.ok(homeHtml.includes('data-event-date="2026-12-12"'));
   assert.ok(homeHtml.includes('/a-mesa'));
-  assert.ok(homeHtml.includes('Garantir Minha Vaga (Inscrição Gratuita)'));
+  assert.ok(homeHtml.includes('Inscrições Encerradas'));
   assert.ok(homeHtml.includes('Gisa') && homeHtml.includes('Gláucia'));
 
   // Culto de Natal com Saiba Mais (WhatsApp) e data 20/12/2026
@@ -118,14 +117,14 @@ test('Verificação dos Cards em home.html e Planilha/Fichas À Mesa', () => {
   assert.ok(homeHtml.includes('20 de Dezembro de 2026'));
   assert.ok(homeHtml.includes('Culto Especial de Natal'));
 
-  // Página dedicada de À Mesa existe
+  // Página dedicada de À Mesa exibe Inscrições Encerradas e sem formulário aberto
   const aMesaHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'a-mesa.html'), 'utf8');
   assert.ok(aMesaHtml.includes('À Mesa'));
   assert.ok(aMesaHtml.includes('Gisa'));
   assert.ok(aMesaHtml.includes('Gláucia'));
-  assert.ok(aMesaHtml.includes('campoNome'));
-  assert.ok(aMesaHtml.includes('campoTelefone'));
-  assert.ok(aMesaHtml.includes('Inscrição Individual'));
+  assert.ok(aMesaHtml.includes('Inscrições Encerradas'));
+  assert.ok(!aMesaHtml.includes('id="formAMesa"'), 'Formulário de inscrição de À Mesa deve estar bloqueado/removido');
+  assert.equal(eventoAMesa.isInscricoesEncerradas(), true, 'API de À Mesa deve bloquear novas inscrições');
 
   // Painel de Fichas/Planilha das Líderes existe
   const fichasHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'fichas-a-mesa.html'), 'utf8');
