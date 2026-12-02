@@ -33,6 +33,7 @@ const {
   montarMensagemDatasDisponiveis,
   verificarDataEspecifica,
   verificarConflitoCultoDomingo,
+  verificarRegraSabadoLivreDoMes,
   calcularJanelasLivres,
   montarMensagemDataEspecificaBloqueada,
   consultarDisponibilidadeMesDiaSemana,
@@ -5078,6 +5079,43 @@ function createMessageHandler({
             info.horaFim = entrada;
             info.horarioFim = entrada;
 
+            // Valida a Regra do Sábado Livre em todos os sábados abrangidos pelo período consecutivo
+            try {
+              const curCheck = info.dataInicioMom.clone().startOf("day");
+              const fimCheck = info.dataFimMom.clone().startOf("day");
+              const eventosCachePorMes = new Map();
+              const sabadosSimulados = [];
+              while (curCheck.isSameOrBefore(fimCheck, "day")) {
+                if (curCheck.day() === 6) {
+                  const chaveMes = `${curCheck.year()}-${curCheck.month() + 1}`;
+                  if (!eventosCachePorMes.has(chaveMes)) {
+                    const iniB = curCheck.clone().startOf("month").subtract(1, "minute").format();
+                    const fimB = curCheck.clone().endOf("month").format();
+                    const evsMes = filtrarEventosAgendamento(await buscarEventos(iniB, fimB));
+                    eventosCachePorMes.set(chaveMes, evsMes);
+                  }
+                  const evsMesSim = [...eventosCachePorMes.get(chaveMes), ...sabadosSimulados];
+                  const resSab = verificarRegraSabadoLivreDoMes({
+                    eventos: evsMesSim,
+                    dateObj: curCheck.toDate(),
+                    tipo: "evento",
+                  });
+                  if (resSab.bloqueado) {
+                    delete etapas[numero];
+                    return msg.reply(resSab.mensagem);
+                  }
+                  sabadosSimulados.push({
+                    summary: info.nomeEvento || "Novo evento",
+                    start: { date: curCheck.format("YYYY-MM-DD") },
+                    end: { date: curCheck.clone().add(1, "day").format("YYYY-MM-DD") },
+                  });
+                }
+                curCheck.add(1, "day");
+              }
+            } catch (errSabCons) {
+              console.warn("[Agendamento] Aviso ao checar regra do sábado livre (consecutivo):", errSabCons.message);
+            }
+
             await finalizarNovoAgendamento({
               msg,
               numero,
@@ -5095,6 +5133,27 @@ function createMessageHandler({
             const m = extrairOuValidarData(msg.body, info.mes);
             if (!m) {
               return msg.reply("❌ Data inválida. Por favor, digite no formato DD/MM ou DD/MM/AAAA (ex: 16/10 ou 16/10/2026).");
+            }
+            if (m.day() === 6) {
+              try {
+                const iniB = m.clone().startOf("month").subtract(1, "minute").format();
+                const fimB = m.clone().endOf("month").format();
+                const evsMes = filtrarEventosAgendamento(await buscarEventos(iniB, fimB));
+                const blocosJaEscolhidos = (info.blocosHorarios || []).map((b) => ({
+                  summary: info.nomeEvento || "Novo evento",
+                  data: b.data,
+                }));
+                const resSab = verificarRegraSabadoLivreDoMes({
+                  eventos: [...evsMes, ...blocosJaEscolhidos],
+                  dateObj: m.toDate(),
+                  tipo: "evento",
+                });
+                if (resSab.bloqueado) {
+                  return msg.reply(resSab.mensagem + "\n\nPor favor, digite outra data para esta sessão:");
+                }
+              } catch (errSabMult) {
+                console.warn("[Agendamento] Aviso ao checar regra do sábado livre (múltiplo):", errSabMult.message);
+              }
             }
             info.tempBlocoDataMom = m;
             info.tempBlocoData = m.format("DD/MM/YYYY");
@@ -6784,6 +6843,29 @@ function createMessageHandler({
             });
             if (conflitoDomingo.conflito) {
               return msg.reply(conflitoDomingo.mensagem);
+            }
+
+            // Regra do Sábado Livre aplica-se a reuniões e qualquer outro agendamento da igreja (exceto Uso do Salão)
+            try {
+              const mReu = moment.tz(`${info.reuniaoData.dia}/${info.reuniaoData.mes}/${info.reuniaoData.ano}`, "D/M/YYYY", "America/Sao_Paulo");
+              if (mReu.isValid() && mReu.day() === 6 && typeof buscarEventos === "function") {
+                const iniB = mReu.clone().startOf("month").subtract(1, "minute").format();
+                const fimB = mReu.clone().endOf("month").format();
+                const evsMes = filtrarEventosAgendamento(await buscarEventos(iniB, fimB));
+                const resSabReu = verificarRegraSabadoLivreDoMes({
+                  eventos: evsMes,
+                  ano: info.reuniaoData.ano,
+                  mes: info.reuniaoData.mes,
+                  dia: info.reuniaoData.dia,
+                  tipo: "reuniao",
+                });
+                if (resSabReu.bloqueado) {
+                  delete etapas[numero];
+                  return msg.reply(resSabReu.mensagem);
+                }
+              }
+            } catch (errSabReu) {
+              console.warn("[Reunião] Aviso ao checar regra do sábado livre:", errSabReu.message);
             }
 
             info.reuniaoHorarioFim = hFim;

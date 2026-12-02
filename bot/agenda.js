@@ -622,6 +622,97 @@ function obterLinkInscricaoEvento(evento = {}, item = {}) {
   return "";
 }
 
+function gerarDescricaoPublicaAutomatica(titulo = "") {
+  const t = String(titulo || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+  if (!t) return "";
+  if (/reuniao|ensaio|atendimento|limpeza|preparacao|uso do salao/.test(t)) {
+    return "";
+  }
+  if (/natal/.test(t)) {
+    return "Culto especial de celebração do Natal na Comunidade Cristã Curados. Venha celebrar o nascimento de Jesus conosco!";
+  }
+  if (/pascoa|ressurreicao/.test(t)) {
+    return "Celebração especial de Páscoa na Comunidade Cristã Curados. Um tempo de adoração e gratidão pela ressurreição de Cristo!";
+  }
+  if (/santa ceia|ceia/.test(t)) {
+    return "Culto de celebração da Santa Ceia do Senhor. Um momento especial de comunhão, adoração e renovação espiritual.";
+  }
+  if (/virada|ano novo|reveillon/.test(t)) {
+    return "Culto especial da Virada na Comunidade Cristã Curados. Venha consagrar o novo ano ao Senhor conosco!";
+  }
+  if (/mulher/.test(t)) {
+    return "Encontro especial da Rede de Mulheres na Comunidade Cristã Curados. Um tempo preparado para comunhão, Palavra e edificação.";
+  }
+  if (/homem|homens|destemidos/.test(t)) {
+    return "Encontro especial da Rede de Homens na Comunidade Cristã Curados. Um momento de fortalecimento na fé e comunhão.";
+  }
+  if (/jovem|jovens|ruach/.test(t)) {
+    return "Programação especial da Rede Ruach (Jovens) na Comunidade Cristã Curados. Um tempo de louvor, Palavra e comunhão.";
+  }
+  if (/casais|casal/.test(t)) {
+    return "Encontro especial da Rede de Casais na Comunidade Cristã Curados, dedicado ao fortalecimento das famílias.";
+  }
+  if (/kids|crianca|infantil/.test(t)) {
+    return "Programação especial preparada com carinho para as crianças na Comunidade Cristã Curados.";
+  }
+  if (/batismo/.test(t)) {
+    return "Celebração especial de Batismo nas Águas na Comunidade Cristã Curados.";
+  }
+  if (/vigilia|oracao|intercessao|clamor|jejum/.test(t)) {
+    return "Momento especial de busca, oração e intercessão na Comunidade Cristã Curados.";
+  }
+  if (/evangelismo|acao social|seeds/.test(t)) {
+    return "Ação especial da Comunidade Cristã Curados levando o amor de Cristo à nossa cidade.";
+  }
+  if (/conferencia|congresso|retiro|acampamento|seminario|curso|treinamento/.test(t)) {
+    return "Programação especial de edificação, adoração e comunhão na Comunidade Cristã Curados.";
+  }
+  if (/culto|celebracao/.test(t)) {
+    return "Culto especial de adoração e ministração da Palavra na Comunidade Cristã Curados. Você e sua família são muito bem-vindos!";
+  }
+  return "Programação especial da Comunidade Cristã Curados. Esperamos por você!";
+}
+
+function sanitizarDescricaoPublicaEvento(rawDesc, titulo = "") {
+  if (!rawDesc || typeof rawDesc !== "string") return "";
+  const textoOriginal = rawDesc.trim();
+  if (!textoOriginal) return "";
+
+  const linhas = textoOriginal.split(/\r?\n/);
+  const linhasPublicas = [];
+
+  for (const linhaRaw of linhas) {
+    const linha = linhaRaw.trim();
+    if (!linha) continue;
+
+    // Remove qualquer linha com metadados internos do bot, rede/departamento interno,
+    // nome de solicitante/líder/responsável, cadastro da secretaria ou telefones pessoais
+    if (/agendado\s+via\s+(?:bot|web|painel)/i.test(linha)) continue;
+    if (/solicitado\s+pel[ao]\s+(?:rede|departamento|minist[eé]rio)/i.test(linha)) continue;
+    if (/^sess[ãa]o\s+\d+\s+do\s+evento\b/i.test(linha)) continue;
+    if (/cadastrado\s+por\s*:/i.test(linha)) continue;
+    if (/^(?:[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\s•\-*_]*)?(?:solicitante|respons[áa]vel(?:\s+geral)?|telefone(?:\s+(?:do\s+)?(?:respons[áa]vel|solicitante|l[íi]der|pastor))?|tel\.?|whatsapp|contato|l[íi]der(?:\s+respons[áa]vel)?|rede|departamento|minist[eé]rio(?:\s+respons[áa]vel)?|c[óo]digo|criado\s+via|pastor(?:\s+respons[áa]vel)?|disc[íi]pulo)\s*:/iu.test(linha)) continue;
+    if (/^(?:👤|📞|📱)\s*/u.test(linha)) continue;
+    if (/\b55\d{10,11}\b/.test(linha)) continue;
+    if (/(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)9\d{4}[-\s]?\d{4}/.test(linha)) continue;
+
+    linhasPublicas.push(linha);
+  }
+
+  const limpo = linhasPublicas.join("\n").trim();
+  if (limpo) {
+    return limpo.length > 500 ? limpo.slice(0, 500).trim() + "…" : limpo;
+  }
+
+  // Se toda a descrição original era apenas metadado interno do bot, gera uma descrição pública acolhedora
+  return gerarDescricaoPublicaAutomatica(titulo);
+}
+
 // Monta o detalhe de um item da agenda. Para itens recorrentes, mostra a
 // próxima ocorrência a partir de hoje (ou a última, se todas já passaram).
 function montarDetalheEvento(item, opcoes = {}) {
@@ -694,13 +785,15 @@ function montarDetalheEvento(item, opcoes = {}) {
   }
 
   if (evento.description) {
-    let desc = evento.description.trim();
+    let desc = "";
     if (esconderNome) {
       desc = "Atendimento Pastoral reservado à equipe pastoral.";
-    } else if (desc.length > 500) {
-      desc = desc.slice(0, 500).trim() + "…";
+    } else {
+      desc = sanitizarDescricaoPublicaEvento(evento.description, tituloExibicao);
     }
-    detalhe += `\n📝 *Descrição:* ${desc}\n`;
+    if (desc) {
+      detalhe += `\n📝 *Descrição:* ${desc}\n`;
+    }
   }
 
   detalhe += `\nDigite outro número para ver mais detalhes, o nome de outro mês, ou *menu* para voltar.`;
@@ -797,6 +890,8 @@ module.exports = {
   montarMensagemAgenda,
   montarMensagemAgendaCompletaPorSecoes,
   montarDetalheEvento,
+  sanitizarDescricaoPublicaEvento,
+  gerarDescricaoPublicaAutomatica,
   interpretarPeriodoPersonalizado,
   isEventoFuturo,
   extrairFaixaHorarioTexto,

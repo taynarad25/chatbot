@@ -1,6 +1,203 @@
 const moment = require("moment-timezone");
+const { AGENDAS_INTERNAS } = require("./agendasInternas");
 
 const DIAS_SEMANA_ABREV = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const MESES_NOMES_DISP = [
+  "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+];
+
+/**
+ * Identifica se um evento ou tipo corresponde a "Uso do Salão" (eventos particulares de membros).
+ * Uso do Salão NÃO conta como evento da igreja para a Regra do Sábado Livre
+ * e também NÃO é bloqueado no último sábado livre do mês.
+ */
+function isEventoUsoSalao(ev) {
+  if (!ev) return false;
+  if (typeof ev === "string") {
+    const s = ev.toLowerCase().trim();
+    return s === "uso_salao" || s === "uso do salão" || s === "uso do salao";
+  }
+  if (AGENDAS_INTERNAS && AGENDAS_INTERNAS.USO_SALAO && ev.calendarId === AGENDAS_INTERNAS.USO_SALAO) {
+    return true;
+  }
+  const tipo = String(ev.tipo || "").toLowerCase().trim();
+  if (tipo === "uso_salao" || tipo === "uso do salão" || tipo === "uso do salao") {
+    return true;
+  }
+  const titulo = String(ev.summary || ev.titulo || ev.evento || ev.nomeEvento || "").toLowerCase();
+  if (/uso\s+do\s+sal[aã]o/i.test(titulo)) {
+    return true;
+  }
+  return false;
+}
+
+function isEventoIgnoradoParaRegraSabadoLivre(ev) {
+  if (!ev) return true;
+  const status = String(ev.status || "").toLowerCase().trim();
+  if (status === "cancelled" || status === "recusado" || status === "cancelado") return true;
+  const tipo = String(ev.tipo || "").toLowerCase().trim();
+  if (tipo === "cancelar" || tipo === "alterar" || tipo === "cancelamento") return true;
+  if (isEventoUsoSalao(ev)) return true;
+  const titulo = String(ev.summary || ev.titulo || ev.evento || ev.nomeEvento || "").toLowerCase();
+  if (titulo.includes("sábado livre") || titulo.includes("sabado livre")) return true;
+  return false;
+}
+
+function extrairDatasCobertasEvento(ev, anoFallback) {
+  const datas = [];
+  if (!ev) return datas;
+
+  if (ev.start && (ev.start.dateTime || ev.start.date)) {
+    const evStart = moment.tz(ev.start.dateTime || ev.start.date, "America/Sao_Paulo").startOf("day");
+    if (!evStart.isValid()) return datas;
+    let evEnd = evStart.clone();
+    if (ev.start.date && !ev.start.dateTime) {
+      if (ev.end?.date) {
+        const endMom = moment.tz(ev.end.date, "America/Sao_Paulo").startOf("day");
+        if (endMom.isAfter(evStart, "day")) {
+          evEnd = endMom.subtract(1, "day");
+        }
+      }
+    } else if (ev.end?.dateTime) {
+      const mEnd = moment.tz(ev.end.dateTime, "America/Sao_Paulo");
+      if (mEnd.isValid()) {
+        // Evento noturno que termina na madrugada seguinte (antes das 06h) conta apenas no dia de início
+        if (mEnd.isAfter(evStart, "day") && mEnd.hour() < 6) {
+          evEnd = evStart.clone();
+        } else {
+          evEnd = mEnd.clone().startOf("day");
+        }
+      }
+    }
+    const cursor = evStart.clone();
+    while (cursor.isSameOrBefore(evEnd, "day")) {
+      datas.push(cursor.format("YYYY-MM-DD"));
+      cursor.add(1, "day");
+    }
+    return datas;
+  }
+
+  if (ev.data) {
+    const raw = String(ev.data).trim();
+    const anoRef = anoFallback || moment.tz("America/Sao_Paulo").year();
+    let mIni = null;
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+      mIni = moment.tz(raw.slice(0, 10), "YYYY-MM-DD", "America/Sao_Paulo").startOf("day");
+    } else {
+      const partes = raw.split("/");
+      if (partes.length === 2) {
+        mIni = moment.tz(`${partes[0]}/${partes[1]}/${anoRef}`, "D/M/YYYY", "America/Sao_Paulo").startOf("day");
+      } else if (partes.length >= 3) {
+        mIni = moment.tz(`${partes[0]}/${partes[1]}/${partes[2].slice(0, 4)}`, "D/M/YYYY", "America/Sao_Paulo").startOf("day");
+      }
+    }
+    if (mIni && mIni.isValid()) {
+      datas.push(mIni.format("YYYY-MM-DD"));
+    }
+  }
+
+  return datas;
+}
+
+/**
+ * Calcula quantos sábados existem no mês (ano, mes), quais já têm programação da igreja
+ * (ignorando Uso do Salão) e quais ainda estão livres.
+ */
+function obterStatusSabadosDoMes({ eventos = [], ano, mes }) {
+  const todosSabados = [];
+  const cur = moment.tz([ano, mes - 1, 1], "America/Sao_Paulo").startOf("day");
+  const fimMes = cur.clone().endOf("month");
+
+  while (cur.isSameOrBefore(fimMes, "day")) {
+    if (cur.day() === 6) {
+      todosSabados.push(cur.format("YYYY-MM-DD"));
+    }
+    cur.add(1, "day");
+  }
+
+  const todosSet = new Set(todosSabados);
+  const sabadosOcupados = new Set();
+
+  for (const ev of (eventos || [])) {
+    if (isEventoIgnoradoParaRegraSabadoLivre(ev)) continue;
+    const datasEv = extrairDatasCobertasEvento(ev, ano);
+    for (const dIso of datasEv) {
+      if (todosSet.has(dIso)) {
+        sabadosOcupados.add(dIso);
+      }
+    }
+  }
+
+  const sabadosLivres = todosSabados.filter((s) => !sabadosOcupados.has(s));
+
+  return {
+    todosSabados,
+    sabadosOcupados,
+    sabadosLivres,
+    totalSabados: todosSabados.length,
+    totalOcupados: sabadosOcupados.size,
+    totalLivres: sabadosLivres.length,
+    ultimoSabadoLivre: sabadosLivres.length === 1 ? sabadosLivres[0] : null,
+  };
+}
+
+/**
+ * Regra dinâmica do Sábado Livre:
+ * - Todo mês precisa manter pelo menos 1 sábado livre de eventos da igreja.
+ * - Não é fixo (pode ser qualquer sábado que restar livre).
+ * - Só bloqueia quando restar apenas 1 sábado livre no mês (ex: 3 de 4 sábados já ocupados).
+ * - NÃO se aplica a "uso_salao" (Uso do Salão não conta como evento e pode ser marcado no último sábado livre).
+ * - Aplica-se a qualquer outro agendamento da igreja (evento, culto temático, ação, treinamento, reunião, ensaio, etc.).
+ */
+function verificarRegraSabadoLivreDoMes({ eventos = [], ano, mes, dia, dateObj, tipo = "evento" }) {
+  if (isEventoUsoSalao(tipo)) {
+    return { bloqueado: false, motivo: null };
+  }
+
+  let m;
+  if (dateObj) {
+    m = moment.tz(dateObj, "America/Sao_Paulo").startOf("day");
+  } else if (dia && mes && ano) {
+    m = moment.tz(`${dia}/${mes}/${ano}`, "D/M/YYYY", "America/Sao_Paulo").startOf("day");
+  } else {
+    return { bloqueado: false, motivo: null };
+  }
+
+  if (!m.isValid() || m.day() !== 6) {
+    return { bloqueado: false, motivo: null };
+  }
+
+  const anoAlvo = m.year();
+  const mesAlvo = m.month() + 1;
+  const targetIso = m.format("YYYY-MM-DD");
+  const dataFormatada = m.format("DD/MM");
+
+  const status = obterStatusSabadosDoMes({ eventos, ano: anoAlvo, mes: mesAlvo });
+
+  // Se esse sábado já está ocupado por algum evento da igreja, agendar em outro horário nele
+  // não reduz a quantidade de sábados livres restantes (a checagem de conflito de horário trata sobreposição)
+  if (status.sabadosOcupados.has(targetIso)) {
+    return { bloqueado: false, motivo: null, status };
+  }
+
+  // Se restar apenas 1 sábado livre (este próprio sábado) ou nenhum, bloqueia pela Regra do Sábado Livre
+  if (status.totalLivres <= 1) {
+    const mesNome = MESES_NOMES_DISP[m.month()] || `${mesAlvo}`;
+    return {
+      bloqueado: true,
+      motivo: "regra_sabado_livre",
+      date: targetIso,
+      dataFormatada,
+      totalSabados: status.totalSabados,
+      totalOcupados: status.totalOcupados,
+      status,
+      mensagem: `❌ O sábado ${dataFormatada} está bloqueado automaticamente pela *Regra do Sábado Livre*: todo mês precisa manter pelo menos 1 sábado livre de eventos da igreja (os outros ${status.totalOcupados} sábados de ${mesNome} já possuem programação). Por favor, escolha outro dia ou outro mês.`,
+    };
+  }
+
+  return { bloqueado: false, motivo: null, status };
+}
 
 /**
  * Verifica se um agendamento colide com os cultos programados aos domingos:
@@ -101,6 +298,7 @@ function calcularDisponibilidade({
   horarioInicio, // "HH:MM", ignorado se isDiaInteiro
   horarioFim, // "HH:MM", ignorado se isDiaInteiro
   rede,
+  tipo = "evento",
   agora = moment.tz("America/Sao_Paulo"),
 }) {
   let firstConflictDetails = null;
@@ -132,6 +330,22 @@ function calcularDisponibilidade({
     if (sabadosLivresEvangelismo.includes(dTargetFormatted)) {
       if (!firstConflictDetails) {
         firstConflictDetails = { type: "sabado_livre", date: dTargetFormatted };
+      }
+      return false;
+    }
+
+    const conflitoSabadoLivre = verificarRegraSabadoLivreDoMes({
+      eventos,
+      dateObj: dataMsg,
+      tipo,
+    });
+    if (conflitoSabadoLivre.bloqueado) {
+      if (!firstConflictDetails) {
+        firstConflictDetails = {
+          type: "regra_sabado_livre",
+          date: dTargetFormatted,
+          mensagem: conflitoSabadoLivre.mensagem,
+        };
       }
       return false;
     }
@@ -230,6 +444,9 @@ function montarMensagemConflito(conflito) {
   if (conflito.type === "culto_domingo") {
     return conflito.mensagem;
   }
+  if (conflito.type === "regra_sabado_livre") {
+    return conflito.mensagem || `❌ O sábado ${moment(conflito.date).format("DD/MM")} está bloqueado pela *Regra do Sábado Livre*: todo mês precisa manter pelo menos 1 sábado livre de eventos da igreja. Por favor, escolha outra data ou mês.`;
+  }
   if (conflito.type === "sabado_livre") {
     return `❌ Não há datas disponíveis para agendamento no dia ${moment(conflito.date).format("DD/MM")}. Este sábado está reservado como "Sábado LIVRE" do Evangelismo. Por favor, escolha outra data ou mês.`;
   }
@@ -260,7 +477,7 @@ function montarMensagemDatasDisponiveis(disponiveis, mes) {
 // isDiaInteiro/horarioInicio/horarioFim não forem informados — só checa se o
 // dia como um todo está bloqueado (Sábado LIVRE, evento de dia inteiro já
 // existente), retornando os eventos do dia pra quem chamou poder sugerir horários livres.
-function verificarDataEspecifica({ eventos, evangelismoCalendarId, ano, mes, dia, rede, isDiaInteiro, horarioInicio, horarioFim, agora = moment.tz("America/Sao_Paulo") }) {
+function verificarDataEspecifica({ eventos, evangelismoCalendarId, ano, mes, dia, rede, tipo = "evento", isDiaInteiro, horarioInicio, horarioFim, agora = moment.tz("America/Sao_Paulo") }) {
   const dTarget = moment.tz(`${dia}/${mes}/${ano}`, "D/M/YYYY", "America/Sao_Paulo").startOf("day");
   const dTargetFormatted = dTarget.format("YYYY-MM-DD");
   const dataFormatada = dTarget.format("DD/MM");
@@ -278,6 +495,22 @@ function verificarDataEspecifica({ eventos, evangelismoCalendarId, ano, mes, dia
   );
   if (ehSabadoLivre) {
     return { disponivel: false, motivo: "sabado_livre", dataFormatada };
+  }
+
+  const conflitoSabadoLivre = verificarRegraSabadoLivreDoMes({
+    eventos,
+    ano,
+    mes,
+    dia,
+    tipo,
+  });
+  if (conflitoSabadoLivre.bloqueado) {
+    return {
+      disponivel: false,
+      motivo: "regra_sabado_livre",
+      dataFormatada,
+      mensagem: conflitoSabadoLivre.mensagem,
+    };
   }
 
   const conflitoDomingo = verificarConflitoCultoDomingo({
@@ -420,6 +653,9 @@ function montarMensagemDataEspecificaBloqueada(resultado) {
   }
   if (motivo === "sabado_livre") {
     return `❌ O dia ${dataFormatada} está reservado como "Sábado LIVRE" do Evangelismo. Escolha outro dia, ou digite *menu* para recomeçar.`;
+  }
+  if (motivo === "regra_sabado_livre") {
+    return resultado.mensagem || `❌ O sábado ${dataFormatada} está bloqueado pela *Regra do Sábado Livre*: todo mês precisa manter pelo menos 1 sábado livre de eventos da igreja. Escolha outro dia ou mês, ou digite *menu* para recomeçar.`;
   }
   if (motivo === "dia_ocupado") {
     return `❌ O dia ${dataFormatada} já tem o evento "*${conflito.summary || "Evento sem título"}*" ocupando o dia (parcial ou integralmente). Escolha outro dia, ou digite *menu* para recomeçar.`;
@@ -682,6 +918,9 @@ function formatarRelatorioDisponibilidade({ dias, mesNome, diaSemanaTexto }) {
 
 module.exports = {
   verificarConflitoCultoDomingo,
+  isEventoUsoSalao,
+  obterStatusSabadosDoMes,
+  verificarRegraSabadoLivreDoMes,
   calcularDisponibilidade,
   montarMensagemConflito,
   montarMensagemDatasDisponiveis,

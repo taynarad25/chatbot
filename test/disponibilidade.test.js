@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const moment = require("moment-timezone");
 const {
   verificarConflitoCultoDomingo,
+  verificarRegraSabadoLivreDoMes,
   calcularDisponibilidade,
   montarMensagemConflito,
   montarMensagemDatasDisponiveis,
@@ -12,6 +13,7 @@ const {
   calcularJanelasLivres,
   montarMensagemDataEspecificaBloqueada,
 } = require("../bot/disponibilidade");
+const { AGENDAS_INTERNAS } = require("../bot/agendasInternas");
 
 const EVANGELISMO_ID = "evangelismo-cal-id";
 const ANO = 2026;
@@ -169,15 +171,64 @@ test("calcularDisponibilidade: sábados do mês estão disponíveis para qualque
   assert.deepEqual(disponiveis.map((d) => d.getDate()), [4, 11, 18, 25]);
 });
 
-test("calcularDisponibilidade: com só 1 sábado disponível, qualquer rede pode agendá-lo", () => {
-  // Bloqueia os 3 primeiros sábados via conflito de dia inteiro, sobrando só o dia 25
+test("calcularDisponibilidade: com 3 de 4 sábados ocupados, o último sábado bloqueia pela Regra do Sábado Livre", () => {
+  // Julho/2026 tem 4 sábados: 4, 11, 18 e 25. Ocupando 4, 11 e 18, o dia 25 bloqueia automaticamente!
   const eventosConflito = [4, 11, 18].map((dia) =>
-    eventoHorario({ data: `2026-07-${String(dia).padStart(2, "0")}`, horaInicio: "00:00", horaFim: "23:59", summary: "Ocupado" })
+    eventoHorario({ data: `2026-07-${String(dia).padStart(2, "0")}`, horaInicio: "19:00", horaFim: "21:00", summary: "Evento da Igreja" })
   );
-  const { disponiveis } = calcularDisponibilidade(
+  const { disponiveis, conflito } = calcularDisponibilidade(
     baseParams({ eventos: eventosConflito, diaSemanaFiltro: 6, isDiaInteiro: true, rede: "Rede de Casais" })
   );
-  assert.deepEqual(disponiveis.map((d) => d.getDate()), [25]);
+  assert.deepEqual(disponiveis.map((d) => d.getDate()), []);
+  assert.ok(conflito);
+
+  // Verificação direta no dia 25 (último sábado livre restante)
+  const res25 = verificarDataEspecifica({
+    eventos: eventosConflito,
+    evangelismoCalendarId: EVANGELISMO_ID,
+    ano: ANO,
+    mes: MES,
+    dia: 25,
+    tipo: "evento",
+    agora: AGORA_FIXO,
+  });
+  assert.equal(res25.disponivel, false);
+  assert.equal(res25.motivo, "regra_sabado_livre");
+  assert.match(montarMensagemDataEspecificaBloqueada(res25), /Regra do Sábado Livre/);
+
+  // Reunião e ensaio também devem ser bloqueados no último sábado livre
+  const resReuniao = verificarRegraSabadoLivreDoMes({ eventos: eventosConflito, ano: ANO, mes: MES, dia: 25, tipo: "reuniao" });
+  assert.equal(resReuniao.bloqueado, true);
+
+  // Uso do Salão PODE ser solicitado mesmo quando restar apenas 1 sábado livre!
+  const resUsoSalao = verificarRegraSabadoLivreDoMes({ eventos: eventosConflito, ano: ANO, mes: MES, dia: 25, tipo: "uso_salao" });
+  assert.equal(resUsoSalao.bloqueado, false);
+});
+
+test("verificarRegraSabadoLivreDoMes: com 2 sábados livres ainda permite, e Uso do Salão existente não consome sábado livre", () => {
+  // Apenas 2 sábados ocupados por eventos (4 e 11) + 1 sábado com Uso do Salão (18):
+  // Uso do Salão não conta como evento da igreja, então restam 2 sábados livres (18 e 25) -> permite marcar no dia 25!
+  const eventos = [
+    eventoHorario({ data: "2026-07-04", horaInicio: "19:00", horaFim: "21:00", summary: "Culto de Jovens" }),
+    eventoHorario({ data: "2026-07-11", horaInicio: "19:00", horaFim: "21:00", summary: "Encontro de Casais" }),
+    eventoHorario({ data: "2026-07-18", horaInicio: "14:00", horaFim: "18:00", summary: "Uso do Salão - Festa", calendarId: AGENDAS_INTERNAS.USO_SALAO }),
+  ];
+
+  const res25 = verificarRegraSabadoLivreDoMes({ eventos, ano: ANO, mes: MES, dia: 25, tipo: "evento" });
+  assert.equal(res25.bloqueado, false, "Uso do Salão não deve contar como evento da igreja na regra do sábado livre");
+
+  // Se um 3º sábado tiver evento real da igreja (18), aí sim o 4º sábado (25) bloqueia!
+  const eventosCom3 = [
+    ...eventos,
+    eventoHorario({ data: "2026-07-18", horaInicio: "19:00", horaFim: "21:00", summary: "Culto de Mulheres" }),
+  ];
+  const res25Bloq = verificarRegraSabadoLivreDoMes({ eventos: eventosCom3, ano: ANO, mes: MES, dia: 25, tipo: "evento" });
+  assert.equal(res25Bloq.bloqueado, true);
+  assert.equal(res25Bloq.motivo, "regra_sabado_livre");
+
+  // Mas em um sábado que JÁ está ocupado (dia 04), outro evento em horário livre não consome o último sábado livre
+  const res04 = verificarRegraSabadoLivreDoMes({ eventos: eventosCom3, ano: ANO, mes: MES, dia: 4, tipo: "evento" });
+  assert.equal(res04.bloqueado, false);
 });
 
 test("calcularDisponibilidade: exceção Rede Ruach não afeta dias que não são sábado", () => {

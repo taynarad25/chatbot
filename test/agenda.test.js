@@ -411,4 +411,26 @@ test("The Chosen nos Detalhes: montarDetalheEvento não inclui link de inscriç�
   assert.doesNotMatch(detalhe, /the-chosen/);
 });
 
+test("montarDetalheEvento: oculta metadados internos (Agendado via Bot, Rede, Solicitante, Telefone) e gera descrição pública", () => {
+  const evNatal = evento({
+    data: "2026-12-20",
+    hora: "18:00",
+    horaFim: "21:00",
+    summary: "Culto Especial de Natal",
+    location: "Rua Benedicto de Abreu Júnior, 40, Cidade Saúde - Itapevi",
+    description: "Agendado via Bot - Solicitado pela Rede: Geral\n👤 Solicitante: Gabriela Diniz\n📞 Telefone: 5511942685501",
+  });
+  const itens = agruparEventosAgenda([evNatal]);
+  const detalhe = montarDetalheEvento(itens[0]);
+
+  assert.match(detalhe, /📌 \*Culto Especial de Natal\*/);
+  assert.doesNotMatch(detalhe, /Agendado via Bot/i);
+  assert.doesNotMatch(detalhe, /Solicitado pela Rede/i);
+  assert.doesNotMatch(detalhe, /Gabriela Diniz/i);
+  assert.doesNotMatch(detalhe, /5511942685501/);
+  assert.doesNotMatch(detalhe, /Solicitante:/i);
+  assert.doesNotMatch(detalhe, /Telefone:/i);
+  assert.match(detalhe, /📝 \*Descrição:\* .*Natal/i);
+});
+
 

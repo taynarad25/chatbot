@@ -1016,7 +1016,8 @@ function verificarConflitoHorarioEvento({
     });
   }
 
-  const { verificarConflitoCultoDomingo } = require('../bot/disponibilidade');
+  const { verificarConflitoCultoDomingo, verificarRegraSabadoLivreDoMes } = require('../bot/disponibilidade');
+  const eventosComSimulacao = Array.isArray(eventosExistentes) ? [...eventosExistentes] : [];
 
   for (const sessao of sessoes) {
     const dataStr = sessao.data.trim();
@@ -1026,6 +1027,28 @@ function verificarConflitoHorarioEvento({
       const diaNum = parseInt(partes[0], 10);
       const mesNum = parseInt(partes[1], 10);
       const anoNum = partes[2] ? parseInt(partes[2], 10) : moment().tz("America/Sao_Paulo").year();
+
+      // 0. Regra do Sábado Livre (todo mês precisa manter pelo menos 1 sábado livre de eventos da igreja;
+      // não se aplica a "uso_salao", mas bloqueia qualquer outra programação da igreja quando restar apenas 1 sábado livre)
+      const confSabadoLivre = verificarRegraSabadoLivreDoMes({
+        eventos: eventosComSimulacao,
+        dia: diaNum,
+        mes: mesNum,
+        ano: anoNum,
+        tipo: tipoNorm
+      });
+      if (confSabadoLivre && confSabadoLivre.bloqueado) {
+        return {
+          conflito: true,
+          bloquear: true,
+          motivo: 'regra_sabado_livre',
+          mensagem: confSabadoLivre.mensagem
+        };
+      }
+      // Registra esta sessão na simulação para validar múltiplos blocos no mesmo mês
+      if (tipoNorm !== 'uso_salao') {
+        eventosComSimulacao.push({ data: dataNorm, tipo: tipoNorm, titulo: 'Novo agendamento' });
+      }
 
       // 1. Checa conflito com cultos de domingo (Ceia 1º domingo e Culto de Celebração)
       // Culto temático substitui/ocupa o horário de culto oficial no domingo, portanto é permitido
@@ -1586,6 +1609,20 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     }
 
     const [diaStr, mesStr, anoStr] = data.split('/');
+    const anoNumReu = anoStr ? parseInt(anoStr, 10) : moment().tz("America/Sao_Paulo").year();
+    const mesNumReu = mesStr ? parseInt(mesStr, 10) : moment().tz("America/Sao_Paulo").month() + 1;
+    const evsExistentesReu = await listarEventosCalendario({ user: perfil, mes: mesNumReu, ano: anoNumReu });
+    const confReu = verificarConflitoHorarioEvento({
+      data,
+      horarioInicio: horario_inicio,
+      horarioTermino: horario_termino,
+      tipo: 'reuniao',
+      eventosExistentes: evsExistentesReu
+    });
+    if (confReu && confReu.bloquear) {
+      throw new Error(confReu.mensagem);
+    }
+
     const respNomeReu = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || perfil?.nome || 'Líder';
     const respTelReu = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
 
@@ -1650,6 +1687,20 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     }
 
     const [diaStr, mesStr, anoStr] = data.split('/');
+    const anoNumEns = anoStr ? parseInt(anoStr, 10) : moment().tz("America/Sao_Paulo").year();
+    const mesNumEns = mesStr ? parseInt(mesStr, 10) : moment().tz("America/Sao_Paulo").month() + 1;
+    const evsExistentesEns = await listarEventosCalendario({ user: perfil, mes: mesNumEns, ano: anoNumEns });
+    const confEns = verificarConflitoHorarioEvento({
+      data,
+      horarioInicio: horario_inicio,
+      horarioTermino: horario_termino,
+      tipo: 'ensaio',
+      eventosExistentes: evsExistentesEns
+    });
+    if (confEns && confEns.bloquear) {
+      throw new Error(confEns.mensagem);
+    }
+
     const respNomeEns = corpo.responsavel_nome?.trim() || corpo.nome_lider?.trim() || perfil?.nome || 'Líder';
     const respTelEns = corpo.responsavel_telefone?.trim() || corpo.telefone_lider?.trim() || perfil?.telefone || perfil?.username || '';
 
@@ -1718,6 +1769,20 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
     }
 
     const [diaStr, mesStr, anoStr] = data.split('/');
+    const anoNumAt = anoStr ? parseInt(anoStr, 10) : moment().tz("America/Sao_Paulo").year();
+    const mesNumAt = mesStr ? parseInt(mesStr, 10) : moment().tz("America/Sao_Paulo").month() + 1;
+    const evsExistentesAt = await listarEventosCalendario({ user: perfil, mes: mesNumAt, ano: anoNumAt });
+    const confAt = verificarConflitoHorarioEvento({
+      data,
+      horarioInicio: horario_inicio,
+      horarioTermino: horario_termino,
+      tipo: 'atendimento',
+      eventosExistentes: evsExistentesAt
+    });
+    if (confAt && confAt.bloquear) {
+      throw new Error(confAt.mensagem);
+    }
+
     const dadosAtendimento = {
       tipo: 'atendimento',
       nome_discipulo: nome_discipulo.trim(),
@@ -2220,18 +2285,36 @@ async function criarSolicitacaoEventoWeb(corpo, usuarioLogado, getClient = () =>
 
   // 7. NOVO EVENTO (Padrão)
   {
-    const dataChecagem = corpo.data || (corpo.blocos_json ? '' : '');
-    const anoNumChecagem = dataChecagem && dataChecagem.split('/')[2] ? parseInt(dataChecagem.split('/')[2], 10) : moment().tz("America/Sao_Paulo").year();
-    const mesNumChecagem = dataChecagem && dataChecagem.split('/')[1] ? parseInt(dataChecagem.split('/')[1], 10) : moment().tz("America/Sao_Paulo").month() + 1;
+    const dataChecagem = corpo.data || corpo.data_inicio_consecutivo || '';
+    const partesChecagem = dataChecagem ? String(dataChecagem).split('/') : [];
+    const anoNumChecagem = partesChecagem[2] ? parseInt(partesChecagem[2], 10) : moment().tz("America/Sao_Paulo").year();
+    const mesNumChecagem = partesChecagem[1] ? parseInt(partesChecagem[1], 10) : moment().tz("America/Sao_Paulo").month() + 1;
     let blocosCheck = null;
     if (corpo.blocos_json) {
       try { blocosCheck = JSON.parse(corpo.blocos_json); } catch (_) {}
+    } else if (corpo.tipo_duracao === 'consecutivo' && corpo.data_inicio_consecutivo && corpo.data_fim_consecutivo) {
+      const mIni = moment.tz(corpo.data_inicio_consecutivo, ['DD/MM/YYYY', 'D/M/YYYY', 'YYYY-MM-DD'], 'America/Sao_Paulo').startOf('day');
+      const mFim = moment.tz(corpo.data_fim_consecutivo, ['DD/MM/YYYY', 'D/M/YYYY', 'YYYY-MM-DD'], 'America/Sao_Paulo').startOf('day');
+      if (mIni.isValid() && mFim.isValid() && mFim.isSameOrAfter(mIni, 'day')) {
+        blocosCheck = [];
+        const c = mIni.clone();
+        let guard = 0;
+        while (c.isSameOrBefore(mFim, 'day') && guard < 35) {
+          blocosCheck.push({
+            data: c.format('DD/MM/YYYY'),
+            inicio: corpo.hora_inicio_consecutivo || corpo.horario_inicio || '19:00',
+            fim: corpo.hora_fim_consecutivo || corpo.horario_termino || '21:30'
+          });
+          c.add(1, 'day');
+          guard++;
+        }
+      }
     }
     const evsExistentes = await listarEventosCalendario({ user: perfil, mes: mesNumChecagem, ano: anoNumChecagem });
     const resultadoConflito = verificarConflitoHorarioEvento({
       data: dataChecagem,
-      horarioInicio: corpo.horario_inicio || '19:00',
-      horarioTermino: corpo.horario_termino || '21:30',
+      horarioInicio: corpo.horario_inicio || corpo.hora_inicio_consecutivo || '19:00',
+      horarioTermino: corpo.horario_termino || corpo.hora_fim_consecutivo || '21:30',
       tipo: 'evento',
       blocos: blocosCheck,
       eventosExistentes: evsExistentes
@@ -5104,6 +5187,35 @@ function renderGestaoHtml({ user }) {
       carregarEventosServidor();
     }
 
+    function obterStatusSabadosNoCliente(ano, mesZeroBased) {
+      const totalDias = new Date(ano, mesZeroBased + 1, 0).getDate();
+      const mesFmt = String(mesZeroBased + 1).padStart(2, '0');
+      const todosSabados = [];
+      for (let d = 1; d <= totalDias; d++) {
+        if (new Date(ano, mesZeroBased, d).getDay() === 6) {
+          todosSabados.push(String(d).padStart(2, '0') + '/' + mesFmt + '/' + ano);
+        }
+      }
+      const ocupados = new Set();
+      (todosEventos || []).forEach(ev => {
+        if (!ev || ev.status === 'recusado' || ev.status === 'cancelado') return;
+        const tipoEv = String(ev.tipo || '').toLowerCase();
+        if (tipoEv === 'uso_salao' || tipoEv === 'cancelar' || tipoEv === 'alterar' || tipoEv === 'cancelamento') return;
+        const titEv = String(ev.titulo || ev.evento || '').toLowerCase();
+        if (/uso\s+do\s+sal[aã]o/i.test(titEv) || titEv.includes('sábado livre') || titEv.includes('sabado livre')) return;
+        if (todosSabados.includes(ev.data)) {
+          ocupados.add(ev.data);
+        }
+      });
+      const livres = todosSabados.filter(s => !ocupados.has(s));
+      return {
+        todosSabados,
+        ocupados,
+        livres,
+        ultimoSabadoLivre: livres.length === 1 ? livres[0] : null
+      };
+    }
+
     function renderizarCalendario() {
       const label = document.getElementById('labelMesAno');
       if (label) label.innerText = \`\${nomesMeses[mesAtual]} de \${anoAtual}\`;
@@ -5112,6 +5224,7 @@ function renderGestaoHtml({ user }) {
       if (!grid) return;
       grid.innerHTML = '';
 
+      const statusSabados = obterStatusSabadosNoCliente(anoAtual, mesAtual);
       const primeiroDiaSemana = new Date(anoAtual, mesAtual, 1).getDay();
       const totalDiasMes = new Date(anoAtual, mesAtual + 1, 0).getDate();
       const totalDiasMesAnterior = new Date(anoAtual, mesAtual, 0).getDate();
@@ -5141,6 +5254,9 @@ function renderGestaoHtml({ user }) {
         const eventosDia = obterEventosNaData(dataStr);
 
         let chipsHtml = '';
+        if (statusSabados.ultimoSabadoLivre === dataStr) {
+          chipsHtml += '<span class="event-chip bloqueio" title="Bloqueado pela Regra do Sábado Livre (permitido apenas Uso do Salão)">🔒 Sábado Livre</span>';
+        }
         const maxChipsVisiveis = 2;
         eventosDia.slice(0, maxChipsVisiveis).forEach((ev, idx) => {
           let chipClass = 'confirmado';
@@ -5207,13 +5323,21 @@ function renderGestaoHtml({ user }) {
       document.getElementById('labelSubDiaSelecionado').innerText = diaSemanaNome.charAt(0).toUpperCase() + diaSemanaNome.slice(1);
 
       const eventosDia = obterEventosNaData(dataStr);
+      const statusSabados = obterStatusSabadosNoCliente(anoAtual, mesAtual);
+      const ehUltimoSabadoLivre = statusSabados.ultimoSabadoLivre === dataStr;
       const container = document.getElementById('listaEventosDia');
       const boxSalao = document.getElementById('statusSalaoDia');
 
       if (eventosDia.length === 0) {
-        container.innerHTML = '<p style="font-size: 0.8rem; color: var(--cor-subtexto); text-align: center; padding: 20px 0;">Nenhum evento registrado nesta data.</p>';
-        boxSalao.className = 'salao-status-box livre';
-        boxSalao.innerHTML = '💡 Salão disponível nesta data!';
+        if (ehUltimoSabadoLivre) {
+          container.innerHTML = '<p style="font-size: 0.8rem; color: #b91c1c; text-align: center; padding: 16px 8px;">🔒 Este sábado está bloqueado pela <strong>Regra do Sábado Livre</strong> (todo mês precisa manter pelo menos 1 sábado livre de eventos da igreja).</p>';
+          boxSalao.className = 'salao-status-box ocupado';
+          boxSalao.innerHTML = '🔒 Sábado Livre (Regra Mensal) — permitido apenas Uso do Salão';
+        } else {
+          container.innerHTML = '<p style="font-size: 0.8rem; color: var(--cor-subtexto); text-align: center; padding: 20px 0;">Nenhum evento registrado nesta data.</p>';
+          boxSalao.className = 'salao-status-box livre';
+          boxSalao.innerHTML = '💡 Salão disponível nesta data!';
+        }
       } else {
         boxSalao.className = 'salao-status-box ocupado';
         boxSalao.innerHTML = \`⚠️ Salão com \${eventosDia.length} evento(s) agendado(s)\`;
@@ -5979,19 +6103,8 @@ function renderGestaoHtml({ user }) {
 
     
     function calcularConflitoNoCliente(tipo, dataStr, horaIni, horaFim) {
-      if (!dataStr || !horaIni || !horaFim || !Array.isArray(todosEventos) || todosEventos.length === 0) {
+      if (!dataStr || !Array.isArray(todosEventos)) {
         return { conflito: false, bloquear: false, aviso: false };
-      }
-
-      const toMin = t => {
-        const [h, m = 0] = String(t || '00:00').split(':').map(Number);
-        return (h || 0) * 60 + (m || 0);
-      };
-
-      let minNovoIni = toMin(horaIni);
-      let minNovoFim = toMin(horaFim);
-      if (minNovoFim <= minNovoIni) {
-        minNovoFim += 24 * 60;
       }
 
       const normData = d => {
@@ -6008,6 +6121,48 @@ function renderGestaoHtml({ user }) {
 
       const dataAlvo = normData(dataStr);
       const tipoNorm = String(tipo || 'evento').toLowerCase().trim();
+
+      // Regra do Sábado Livre (dinâmica): se restar apenas 1 sábado livre no mês,
+      // bloqueia qualquer agendamento da igreja nele (apenas Uso do Salão é permitido)
+      if (tipoNorm !== 'uso_salao') {
+        const partesData = dataAlvo.split('/');
+        if (partesData.length === 3) {
+          const dNum = parseInt(partesData[0], 10);
+          const mNum = parseInt(partesData[1], 10);
+          const aNum = parseInt(partesData[2], 10);
+          if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12 && aNum >= 2020) {
+            const dtObj = new Date(aNum, mNum - 1, dNum);
+            if (dtObj.getDay() === 6) {
+              const statusSab = obterStatusSabadosNoCliente(aNum, mNum - 1);
+              if (!statusSab.ocupados.has(dataAlvo) && statusSab.livres.length <= 1) {
+                return {
+                  conflito: true,
+                  bloquear: true,
+                  aviso: false,
+                  motivo: 'regra_sabado_livre',
+                  mensagem: '❌ <strong>Regra do Sábado Livre:</strong> O sábado <strong>' + dataAlvo + '</strong> está bloqueado automaticamente porque todo mês precisa manter pelo menos 1 sábado livre de eventos da igreja (os outros ' + statusSab.ocupados.size + ' sábados de ' + nomesMeses[mNum - 1] + ' já possuem programação). Por favor, escolha outra data ou outro mês.'
+                };
+              }
+            }
+          }
+        }
+      }
+
+      if (!horaIni || !horaFim || todosEventos.length === 0) {
+        return { conflito: false, bloquear: false, aviso: false };
+      }
+
+      const toMin = t => {
+        const [h, m = 0] = String(t || '00:00').split(':').map(Number);
+        return (h || 0) * 60 + (m || 0);
+      };
+
+      let minNovoIni = toMin(horaIni);
+      let minNovoFim = toMin(horaFim);
+      if (minNovoFim <= minNovoIni) {
+        minNovoFim += 24 * 60;
+      }
+
       const ehReuniaoOuAtend = (tipoNorm === 'reuniao' || tipoNorm === 'atendimento' || tipoNorm === 'ensaio');
 
       const evsNoDia = todosEventos.filter(ev => {

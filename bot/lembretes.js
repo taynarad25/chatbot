@@ -15,6 +15,17 @@ const {
 
 // Cache em memória para garantir proteção contra duplicidades em tempo de execução
 const lembretesEnviadosMemoria = new Set();
+let agendadorAtivo = null;
+let executandoAgendadorGlobal = false;
+
+function normalizarChaveLembrete(texto) {
+  return String(texto || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
 
 function ehHorarioComercialEnvio(data = new Date(), ignorarEnv = false) {
   if (!ignorarEnv && process.env.NODE_ENV === "test") return true;
@@ -332,7 +343,7 @@ function montarMensagemLembrete({
 
   msg +=
     `\nEstá tudo certo com os preparativos e alinhamentos?\n` +
-    `Gostaria de adicionar mais alguma informação ao evento ou realizar alguma alteração? Se precisar de ajustes, basta nos responder por aqui ou falar com a secretaria.\n`;
+    `Gostaria de adicionar mais alguma informação ao evento ou realizar alguma alteração? Se precisar de qualquer ajuste, é só responder esta mensagem.\n`;
 
   if (itensADefinir && itensADefinir.length > 0) {
     msg += `\n⚠️ *Itens que ficaram a definir/decidir no agendamento:*\n`;
@@ -672,19 +683,31 @@ async function processarLembretesEventos({
     eventos = unificarEventosPreparacaoLimpeza(eventos);
   }
 
-  // Deduplicação rigorosa de eventos vindos de múltiplas agendas (ex: Reunião constando tanto em Reuniões quanto em Uso do Salão)
+  // Deduplicação rigorosa de eventos vindos de múltiplas agendas (ex: evento constando em mais de uma agenda)
   const eventosUnicos = [];
   const chavesEventosVistos = new Set();
   for (const ev of eventos) {
     if (!ev) continue;
     const isReuniaoEv = ehReuniao(ev);
     const isPastoralEv = ehAtendimentoPastoral(ev);
-    const titNorm = (ev.summary || "").trim().toLowerCase();
-    const stNorm = ev.start?.dateTime || ev.start?.date || "";
-    // Chave única por tipo + título normalizado + data/hora de início
-    const chaveSemId = `${isReuniaoEv ? "reuniao" : isPastoralEv ? "pastoral" : "evento"}_${titNorm}_${stNorm}`;
+    const titNorm = normalizarChaveLembrete(
+      (ev.summary || "").replace(/\s*-\s*Sess[ãa]o\s*\d+/i, "").replace(/\s*\(Sess[ãa]o\s*\d+\)/i, "").trim()
+    );
+    const stRaw = ev.start?.dateTime || ev.start?.date || "";
+    let dataInicioCanon = stRaw;
+    try {
+      if (stRaw) {
+        const mSt = moment.tz(stRaw, "America/Sao_Paulo");
+        if (mSt.isValid()) {
+          dataInicioCanon = mSt.format("YYYY-MM-DD");
+        }
+      }
+    } catch (_) {}
+    const tipoChave = isReuniaoEv ? "reuniao" : isPastoralEv ? "pastoral" : "evento";
+    // Chave única por tipo + título normalizado + data em São Paulo (impede duplicatas entre agendas ou fusos UTC/-03:00)
+    const chaveSemId = `${tipoChave}_${titNorm}_${dataInicioCanon}`;
     if (chavesEventosVistos.has(chaveSemId) || (ev.id && chavesEventosVistos.has(ev.id))) {
-      console.log(`[Lembretes] Evento duplicado ignorado entre agendas: "${ev.summary}" (${stNorm}).`);
+      console.log(`[Lembretes] Evento duplicado ignorado entre agendas: "${ev.summary}" (${dataInicioCanon}).`);
       continue;
     }
     if (ev.id) chavesEventosVistos.add(ev.id);
@@ -955,29 +978,51 @@ async function processarLembretesEventos({
       const destRemoto = `${dest.nome || "Líder"} (${telLimpoDest || telDest}) - ${eventoId}`;
       const periodoRemoto = dataAlvoStr;
 
-      // Proteção de memória por destinatário + data + título do evento
-      const chaveMemoria = `${tipoRemoto}_${telLimpoDest}_${dataEv}_${tituloBase.toLowerCase()}`;
-      if (lembretesEnviadosMemoria.has(chaveMemoria)) {
+      // Proteção de memória e banco de dados para TODOS os tipos de lembrete (eventos 5d/3d, reuniões 1d, atendimentos 1d)
+      const tituloCanon = normalizarChaveLembrete(tituloBase);
+      const chaveMemoria = `${tipoRemoto}_${telLimpoDest}_${dataAlvoStr}_${tituloCanon}`;
+      const chaveCanonicaDb = `canon_${tituloCanon}_${dataAlvoStr}_${telLimpoDest}`;
+      const chaveMemoriaCanon = `${tipoLembrete}_${chaveCanonicaDb}`;
+
+      if (!forcar && (lembretesEnviadosMemoria.has(chaveMemoria) || lembretesEnviadosMemoria.has(chaveMemoriaCanon))) {
         console.log(`[Lembretes] Lembrete para ${dest.nome} (${telLimpoDest}) já enviado nesta execução (memória: ${chaveMemoria}). Ignorando envio.`);
         continue;
       }
 
-      // Verificação no banco de dados local para reuniões e atendimentos
-      if (isReuniao || isPastoral) {
+      // Verificação rigorosa no banco local (SQLite) para QUALQUER tipo de evento/reunião/atendimento
+      if (!forcar) {
         try {
-          const jaEnviadoDest = db.prepare(`
+          const jaEnviadoCanon = db.prepare(`
             SELECT id FROM lembretes_enviados
-            WHERE destinatario = ?
-              AND (tipo = ? OR tipo = ?)
-              AND (eventoId = ? OR eventoId LIKE '%' || ?)
-          `).get(telLimpoDest, tipoLembrete, tipoRemoto, eventoId, dataAlvoStr);
-          if (jaEnviadoDest) {
-            console.log(`[Lembretes] Lembrete de reunião/atendimento já enviado anteriormente para ${dest.nome} (${telLimpoDest}) em ${dataAlvoStr}. Ignorando duplicata.`);
+            WHERE (eventoId = ? AND (tipo = ? OR tipo = ?))
+               OR (destinatario = ? AND (tipo = ? OR tipo = ?) AND (eventoId = ? OR eventoId = ?))
+          `).get(chaveCanonicaDb, tipoLembrete, tipoRemoto, telLimpoDest, tipoLembrete, tipoRemoto, eventoId, chaveCanonicaDb);
+          if (jaEnviadoCanon) {
+            console.log(`[Lembretes] Lembrete (${tipoLembrete}) já enviado anteriormente para ${dest.nome} (${telLimpoDest}) sobre "${titulo}" em ${dataAlvoStr} (SQLite). Ignorando duplicata.`);
             lembretesEnviadosMemoria.add(chaveMemoria);
+            lembretesEnviadosMemoria.add(chaveMemoriaCanon);
             continue;
+          }
+          if (isReuniao || isPastoral) {
+            const jaEnviadoDest = db.prepare(`
+              SELECT id FROM lembretes_enviados
+              WHERE destinatario = ?
+                AND (tipo = ? OR tipo = ?)
+                AND (eventoId = ? OR eventoId LIKE '%' || ?)
+            `).get(telLimpoDest, tipoLembrete, tipoRemoto, eventoId, dataAlvoStr);
+            if (jaEnviadoDest) {
+              console.log(`[Lembretes] Lembrete de reunião/atendimento já enviado anteriormente para ${dest.nome} (${telLimpoDest}) em ${dataAlvoStr}. Ignorando duplicata.`);
+              lembretesEnviadosMemoria.add(chaveMemoria);
+              lembretesEnviadosMemoria.add(chaveMemoriaCanon);
+              continue;
+            }
           }
         } catch (_) { }
       }
+
+      // Reserva imediatamente em memória ANTES dos awaits assíncronos para impedir condição de corrida (race condition)
+      lembretesEnviadosMemoria.add(chaveMemoria);
+      lembretesEnviadosMemoria.add(chaveMemoriaCanon);
 
       if (!forcar) {
         const remotoEnviado = await verificarEnvioRemoto({
@@ -989,11 +1034,18 @@ async function processarLembretesEventos({
 
         if (remotoEnviado === true) {
           console.log(`[Lembretes] ${tipoRemoto} para ${destRemoto} (${periodoRemoto}) já enviado anteriormente (verificado na planilha). Ignorando envio.`);
-          lembretesEnviadosMemoria.add(chaveMemoria);
+          registrarLembreteEnviado(chaveCanonicaDb, tipoLembrete, telLimpoDest);
           registrarLembreteEnviado(eventoId, tipoLembrete, dest.telefone);
           if (tipoRemoto && tipoRemoto !== tipoLembrete) {
             registrarLembreteEnviado(eventoId, tipoRemoto, dest.telefone);
           }
+          continue;
+        }
+
+        // Reserva atômica no SQLite ANTES de enviar no WhatsApp: se outra execução inseriu simultaneamente, aborta envio!
+        const reservouNoBanco = registrarLembreteEnviado(chaveCanonicaDb, tipoLembrete, telLimpoDest);
+        if (!reservouNoBanco) {
+          console.log(`[Lembretes] Reserva atômica SQLite detectou envio simultâneo de ${tipoLembrete} para ${dest.nome} (${telLimpoDest}) em "${titulo}". Ignorando duplicata.`);
           continue;
         }
       }
@@ -1028,17 +1080,30 @@ async function processarLembretesEventos({
       }
 
       const jid = formatarJidWhatsApp(dest.telefone);
+      let enviouOk = false;
       if (client && typeof client.sendMessage === "function") {
         try {
           await client.sendMessage(jid, msg);
           console.log(`[Lembretes] Lembrete de ${diasAntecedencia} dias enviado para ${dest.nome} (${dest.telefone}) sobre "${titulo}".`);
           totalEnviados++;
+          enviouOk = true;
         } catch (errSend) {
           console.error(`[Lembretes] Falha ao enviar mensagem para ${dest.telefone}:`, errSend.message);
+          // Libera a trava se o envio falhou antes de entregar
+          lembretesEnviadosMemoria.delete(chaveMemoria);
+          lembretesEnviadosMemoria.delete(chaveMemoriaCanon);
+          try {
+            db.prepare("DELETE FROM lembretes_enviados WHERE eventoId = ? AND tipo = ?").run(chaveCanonicaDb, tipoLembrete);
+          } catch (_) { }
         }
       } else {
         console.log(`[Lembretes] [Simulação] Mensagem para ${dest.telefone} sobre "${titulo}":\n${msg}`);
         totalEnviados++;
+        enviouOk = true;
+      }
+
+      if (!enviouOk) {
+        continue;
       }
 
       // Envia aviso separado de preparação e limpeza do salão se houver horários definidos
@@ -1061,10 +1126,11 @@ async function processarLembretesEventos({
           }
         }
       }
-      lembretesEnviadosMemoria.add(chaveMemoria);
+      registrarLembreteEnviado(chaveCanonicaDb, tipoLembrete, telLimpoDest);
       registrarLembreteEnviado(eventoId, tipoLembrete, dest.telefone);
       if (tipoRemoto && tipoRemoto !== tipoLembrete) {
         registrarLembreteEnviado(eventoId, tipoRemoto, dest.telefone);
+        registrarLembreteEnviado(chaveCanonicaDb, tipoRemoto, telLimpoDest);
       }
 
       await registrarEnvioRemoto({
@@ -2017,11 +2083,24 @@ function iniciarAgendadorLembretes({
   horaExecucao = 8,
   etapas = null,
 } = {}) {
-  let executando = false;
+  // Singleton: se o WhatsApp reconectar e chamar iniciarAgendadorLembretes novamente,
+  // cancela os timers antigos para impedir agendadores duplicados em paralelo!
+  if (agendadorAtivo) {
+    try {
+      clearTimeout(agendadorAtivo.timeoutInicial);
+      clearInterval(agendadorAtivo.timer);
+      console.log("[Agendador Lembretes] Instância anterior do agendador encerrada antes de iniciar nova (proteção contra duplicidade).");
+    } catch (_) { }
+    agendadorAtivo = null;
+  }
+
   let ultimoDiaExecutado = obterUltimaExecucaoRotina("rotina_diaria_lembretes");
 
   async function checarExecutar(forcar = false) {
-    if (executando) return;
+    if (executandoAgendadorGlobal) {
+      console.log("[Agendador Lembretes] Execução já em andamento globalmente. Ignorando chamada concorrente.");
+      return;
+    }
     const agora = moment.tz("America/Sao_Paulo");
     const diaHoje = agora.format("YYYY-MM-DD");
     const horaSp = agora.hour();
@@ -2038,7 +2117,11 @@ function iniciarAgendadorLembretes({
       }
     }
 
-    executando = true;
+    executandoAgendadorGlobal = true;
+    if (!forcar) {
+      registrarExecucaoRotina("rotina_diaria_lembretes", diaHoje);
+      ultimoDiaExecutado = diaHoje;
+    }
     try {
       // 0. Parabéns aos aniversariantes do dia (diariamente às 08:00)
       try {
@@ -2146,7 +2229,7 @@ function iniciarAgendadorLembretes({
     } catch (err) {
       console.error("[Agendador Lembretes] Erro no processamento:", err);
     } finally {
-      executando = false;
+      executandoAgendadorGlobal = false;
     }
   }
 
@@ -2169,12 +2252,14 @@ function iniciarAgendadorLembretes({
     const agora = moment.tz("America/Sao_Paulo");
     const diaHoje = agora.format("YYYY-MM-DD");
     const horaSp = agora.hour();
-    if (horaSp >= horaExecucao && horaSp < 18 && ultimoDiaExecutado !== diaHoje) {
+    const ultimaData = obterUltimaExecucaoRotina("rotina_diaria_lembretes");
+    if (horaSp >= horaExecucao && horaSp < 18 && ultimoDiaExecutado !== diaHoje && ultimaData !== diaHoje) {
       checarExecutar();
     }
   }, 15 * 60 * 1000);
 
-  return { timer, timeoutInicial, checarExecutar };
+  agendadorAtivo = { timer, timeoutInicial, checarExecutar };
+  return agendadorAtivo;
 }
 
 module.exports = {

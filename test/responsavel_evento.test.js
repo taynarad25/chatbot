@@ -185,6 +185,13 @@ test("Cancelamento de Evento: salva calendarId/eventId e tolera ausência sem cr
     from: "1203630283838@g.us", // Mensagens Secretaria
     body: "cancelar evento",
     hasQuotedMsg: true,
+    async getChat() {
+      return {
+        isGroup: true,
+        name: "Mensagens Secretaria",
+        id: { _serialized: "1203630283838@g.us" }
+      };
+    },
     async getQuotedMessage() {
       return {
         body: `🗑️ *PEDIDO DE CANCELAMENTO*\nCódigo: ${codSemId}`,

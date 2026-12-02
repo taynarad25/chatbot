@@ -1608,5 +1608,83 @@ test("Reuniões: não envia lembrete duplicado mesmo quando o evento consta em m
   db.prepare("DELETE FROM lembretes_enviados WHERE eventoId LIKE 'ev-reuniao-%'").run();
 });
 
+test("montarMensagemLembrete: usa tom direto da secretaria sem mencionar 'falar com a secretaria'", () => {
+  const msg = montarMensagemLembrete({
+    nomeLider: "Débora",
+    evento: "Culto de Natal",
+    data: "2026-12-20",
+    horario: "18:00",
+    diasRestantes: 5,
+  });
+  assert.doesNotMatch(msg, /falar com a secretaria/i);
+  assert.match(msg, /responder esta mensagem/i);
+});
+
+test("processarLembretesEventos: não duplica lembretes de 3 dias e 5 dias mesmo com eventos em múltiplas agendas, IDs diferentes ou chamadas concorrentes", async () => {
+  const TEL_LIDER_DEDUP = "5511988883322";
+  addLider({ nome: "Líder Dedup Teste", telefone: TEL_LIDER_DEDUP, cargos: ["lider"], departamentos: ["Rede de Mulheres"] });
+
+  const evCal1 = {
+    id: "gcal-natal-cal1",
+    calendarId: "agenda-mulheres",
+    summary: "Culto Especial de Natal Dedup",
+    description: `Responsável: Líder Dedup Teste\nTelefone: ${TEL_LIDER_DEDUP}`,
+    start: { dateTime: "2026-12-20T18:00:00-03:00" },
+    end: { dateTime: "2026-12-20T21:00:00-03:00" },
+  };
+  const evCal2 = {
+    id: "gcal-natal-cal2-diferente",
+    calendarId: "agenda-geral",
+    summary: "Culto Especial de Natal Dedup",
+    description: `Responsável: Líder Dedup Teste\nTelefone: ${TEL_LIDER_DEDUP}`,
+    start: { dateTime: "2026-12-20T21:00:00.000Z" }, // mesmo instante em UTC
+    end: { dateTime: "2026-12-21T00:00:00.000Z" },
+  };
+
+  const enviadas = [];
+  const fakeClient = {
+    sendMessage: async (to, txt) => {
+      // Simula latência de rede para testar condição de corrida
+      await new Promise((r) => setTimeout(r, 20));
+      enviadas.push({ to, txt });
+    },
+  };
+
+  // Dispara duas execuções concorrentes de 3 dias antes simultaneamente (simula reconexão / race condition)
+  const [r1, r2] = await Promise.all([
+    processarLembretesEventos({
+      client: fakeClient,
+      buscarEventos: async () => [evCal1, evCal2],
+      diasAntecedencia: 3,
+      dataBase: new Date("2026-12-17T10:00:00-03:00"),
+      notificarSecretariaFn: null,
+    }),
+    processarLembretesEventos({
+      client: fakeClient,
+      buscarEventos: async () => [evCal1, evCal2],
+      diasAntecedencia: 3,
+      dataBase: new Date("2026-12-17T10:00:00-03:00"),
+      notificarSecretariaFn: null,
+    }),
+  ]);
+
+  assert.equal(r1.enviados + r2.enviados, 1, "Deve enviar exatamente 1 lembrete de 3 dias mesmo em chamadas concorrentes");
+  assert.equal(enviadas.length, 1, "Apenas 1 mensagem deve ser entregue ao líder");
+
+  // Chamada subsequente com um terceiro eventId diferente (simulando edição no Google Calendar) também não pode duplicar
+  const evCal3 = { ...evCal1, id: "gcal-natal-cal3-editado" };
+  const r3 = await processarLembretesEventos({
+    client: fakeClient,
+    buscarEventos: async () => [evCal3],
+    diasAntecedencia: 3,
+    dataBase: new Date("2026-12-17T11:00:00-03:00"),
+    notificarSecretariaFn: null,
+  });
+  assert.equal(r3.enviados, 0, "Mesmo com eventId alterado, não pode duplicar lembrete de 3 dias");
+  assert.equal(enviadas.length, 1);
+
+  try { removeLider(TEL_LIDER_DEDUP); } catch {}
+});
+
 
 
